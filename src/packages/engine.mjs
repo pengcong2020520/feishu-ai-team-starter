@@ -199,6 +199,23 @@ export function createPackageEngine({
     state.projects.find((p) => p.id === id || p.chatId === id);
   const dir = (p) => path.join(root, "workspace", p.id);
   const packFor = (p) => lockedPackage(root, p.package);
+  // A dashboard snapshot may be requested for every SSE update. The package
+  // is immutable, so coalesce read-only loads; actions still call packFor and
+  // verify every file against the project's lock before changing state.
+  const readPacks = new Map();
+  const packForRead = async (p) => {
+    const key = `${p.package.id}/${p.package.version}/${p.package.hash}`;
+    const cached = readPacks.get(key);
+    if (cached && cached.expires > Date.now()) return cached.value;
+    const value = packFor(p);
+    readPacks.set(key, { value, expires: Date.now() + 30_000 });
+    try {
+      return await value;
+    } catch (error) {
+      if (readPacks.get(key)?.value === value) readPacks.delete(key);
+      throw error;
+    }
+  };
   const nodeFor = (pack, p) =>
     pack.workflow.nodes.find((n) => n.id === p.stage);
   const botFor = (p, role) => p.botBindings?.[role];
@@ -2295,7 +2312,7 @@ export function createPackageEngine({
       await ready;
       const p = find(id);
       if (!p) throw Error("项目不存在");
-      return archives.view(p, await packFor(p), { full: true });
+      return archives.view(p, await packForRead(p), { full: true });
     },
     async refreshArchive(event) {
       await ready;
@@ -2310,7 +2327,7 @@ export function createPackageEngine({
         state.projects
           .filter((p) => !ids || ids.includes(p.id))
           .map(async (p) => {
-            const pack = await packFor(p),
+            const pack = await packForRead(p),
               n = nodeFor(pack, p),
               artifacts = [];
             for (const a of pack.manifest.artifacts) {
@@ -2422,13 +2439,13 @@ export function createPackageEngine({
       await ready;
       const p = find(projectId);
       if (!p) throw Error("项目不存在");
-      return roleSource(await packFor(p), role);
+      return roleSource(await packForRead(p), role);
     },
     async artifact(projectId, artifactId) {
       await ready;
       const p = find(projectId);
       if (!p) throw Error("项目不存在");
-      return readArtifact(await packFor(p), dir(p), artifactId);
+      return readArtifact(await packForRead(p), dir(p), artifactId);
     },
     async evidence(projectId) {
       await ready;
