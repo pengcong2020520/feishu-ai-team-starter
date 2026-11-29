@@ -14,6 +14,7 @@ import { knowledgeServer } from '../knowledge/tools.mjs';
 import { wikiInstructions } from '../knowledge/wiki.mjs';
 import { requestUsage } from './usage.mjs';
 import { atomicJson } from '../packages/store.mjs';
+import { runPiRoute } from './pi-route.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const tools = ['Read', 'Write', 'Edit', 'Glob', 'Skill'];
@@ -281,6 +282,10 @@ export async function runAgent(args) {
     release = await acquireCapacity({ root: args.runtimeRoot || root, role: args.role, project: path.basename(args.projectDir), signal: queued.signal, onQueued: args.onQueued });
     clearTimeout(queueTimer);
     queued.signal.throwIfAborted();
+    if (args.mode === 'route' && process.env.PI_ROUTE_RUNTIME !== 'sdk') {
+      if (existsSync(path.join(args.runtimeRoot || root, '.env'))) process.loadEnvFile(path.join(args.runtimeRoot || root, '.env'));
+      return await runPiRoute(args);
+    }
     return await execute(args);
   } catch (error) {
     return { ok: false, text: '', sessionId: null, error: queueTimedOut ? '等待执行名额超时，尚未开始回答' : queued.signal.aborted ? '已取消排队' : error.message, ...(queueTimedOut ? { queueTimedOut: true } : queued.signal.aborted ? { stopped: true } : {}), stats: { turns: 0, durationMs: 0, inputTokens: 0, outputTokens: 0 } };
