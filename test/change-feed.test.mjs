@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createChangeFeed } from '../src/workbench/change-feed.mjs';
 import { startPreview } from '../src/preview.mjs';
+import { DatabaseSync } from 'node:sqlite';
 
 test('SQLite 变更游标持久化，按顺序返回项目与消息增量', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'change-feed-'));
@@ -17,6 +18,9 @@ test('SQLite 变更游标持久化，按顺序返回项目与消息增量', asyn
     first.publish('message', 'p1');
     unsubscribe();
     first.publish('project', 'p2');
+    const inspect = new DatabaseSync(path.join(root, 'data/workbench-changes.sqlite'));
+    assert.equal(inspect.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
+    inspect.close();
     assert.deepEqual(seen, [1, 2]);
     assert.deepEqual(first.changes(1).events.map(event => [event.seq, event.kind, event.projectId]), [[2, 'message', 'p1'], [3, 'project', 'p2']]);
     assert.equal(first.changes(0, 1).reset, true);

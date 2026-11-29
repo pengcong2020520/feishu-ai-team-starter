@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path';
 import os from 'node:os';
 import { createProjectState } from '../src/packages/project-state.mjs';
+import { DatabaseSync } from 'node:sqlite';
 
 test('旧 JSON 只导入一次；之后单项目与建项请求在 SQLite 保存', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'package-sqlite-'));
@@ -20,6 +21,9 @@ test('旧 JSON 只导入一次；之后单项目与建项请求在 SQLite 保存
     assert.deepEqual(restored.projects.map(p => [p.id, p.stage]), [['p1', 'accept'], ['p2', 'review']]);
     assert.deepEqual(Object.keys(restored.requests).sort(), ['first', 'second']);
     assert.equal((await stat(path.join(root, 'data/package-projects.sqlite'))).mode & 0o777, 0o600);
+    const inspect = new DatabaseSync(path.join(root, 'data/package-projects.sqlite'));
+    assert.equal(inspect.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
+    inspect.close();
     assert.match(await readFile(legacy, 'utf8'), /tampered/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

@@ -14,7 +14,7 @@ export function createProjectState(root) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     db = new DatabaseSync(file);
     chmodSync(file, 0o600);
-    db.exec('PRAGMA busy_timeout=5000');
+    db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL');
     db.exec('CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, payload TEXT NOT NULL)');
     db.exec('CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, payload TEXT NOT NULL)');
     db.exec('CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
