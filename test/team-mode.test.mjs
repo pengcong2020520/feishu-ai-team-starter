@@ -11,6 +11,8 @@ import { startPreview } from '../src/preview.mjs';
 import { runSetup } from '../src/setup/run.mjs';
 import { readEnv } from '../src/setup/env-file.mjs';
 import { nextStage } from '../src/setup/state.mjs';
+import { installPackage } from '../src/packages/store.mjs';
+import { bindRole } from '../src/packages/bindings.mjs';
 
 async function fixture(fn) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'team-mode-'));
@@ -18,8 +20,8 @@ async function fixture(fn) {
   finally { await rm(root, { recursive: true, force: true }); }
 }
 
-test('默认基础版；已存在的独立项目自动保留多项目版且不能降级绕过权限', () => fixture(async root => {
-  assert.equal(resolveTeamMode({ root, env: {} }), 'basic');
+test('新安装默认团队包；旧安装按历史状态保留模式，不能降级绕过权限', () => fixture(async root => {
+  assert.equal(resolveTeamMode({ root, env: {} }), 'packages');
   assert.throws(() => resolveTeamMode({ root, env: { TEAM_MODE: 'unknown' } }), /TEAM_MODE/);
   for (const state of [{ groups: { g: { dedicated: true, stage: 'confirm_prd' } } }, { archived: [{ dedicated: true, stage: 'done' }] }]) {
     await writeFile(path.join(root, 'data/state.json'), JSON.stringify(state));
@@ -58,10 +60,10 @@ test('开放团队包独立模式跳过旧三机器人和旧入口群，并拦�
   try {
     const response = await fetch(`http://127.0.0.1:${server.workbenchPort}/api/demand`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workbench': '1' }, body: JSON.stringify({ text: '旧网页需求' }) });
     assert.equal(response.status, 400);
-    assert.match((await response.json()).error, /仅运行团队包/);
+    assert.match((await response.json()).error, /旧网页项目已归档/);
   } finally { await server.close(); }
   await writeFile(path.join(root, 'data/state.json'), JSON.stringify({ groups: { legacy: { stage: 'done' } } }));
-  assert.throws(() => resolveTeamMode({ root, env: { TEAM_MODE: 'packages' } }), /已有旧网页项目/);
+  assert.equal(resolveTeamMode({ root, env: { TEAM_MODE: 'packages' } }), 'packages');
 }));
 
 test('团队服务可在未配置旧三机器人时启动独立团队包模式', () => fixture(async root => {
@@ -90,39 +92,26 @@ test('团队服务可在未配置旧三机器人时启动独立团队包模式',
   } finally { if (child.exitCode === null) { child.kill('SIGTERM'); await new Promise(resolve => child.once('exit', resolve)); } }
 }));
 
-for (const mode of ['basic', 'projects']) test(`${mode} 正式装配：工作台提需求按所选版本路由，澄清仍由原 workflow 执行`, () => fixture(async root => {
-  let groups = 0, calls = 0;
-  const feishu = { listChats: async () => [{ chat_id: 'entry' }], sendText: async () => {}, sendCard: async () => 'card-message', patchCard: async () => {},
-    createProjectGroup: async () => { groups++; return 'new-project-group'; }, addMembers: async () => {} };
-  const team = createTeam({ root, env: { TEAM_MODE: mode }, transport: () => feishu, agent: async ({ role, projectDir }) => {
-    calls++; assert.equal(role, 'product');
-    await writeFile(path.join(projectDir, 'docs/questions.json'), JSON.stringify({ round: 1, why: '明确范围', questions: [{ id: 'q1', question: '是否采用推荐方案？', matters: '决定范围', options: ['是', '否'], recommended: 0, reason: '先跑通' }] }));
-    return { ok: true, text: '请回答问题', sessionId: `session-${mode}`, stats: { turns: 1, durationMs: 1, inputTokens: 1, outputTokens: 1 } };
-  } });
-  if (mode === 'projects') {
-    const p = await team.flow.projects.observe({ unionId: 'on_test_owner' }, '测试负责人');
-    await team.flow.projects.directory.settings({ ownerId: p.id });
-  }
+for (const mode of ['basic', 'projects']) test(`${mode} 保留旧项目只读，原机器人新需求进入团队包开工卡`, () => fixture(async root => {
+  await installPackage(path.join(process.cwd(), 'team-packages/web-studio'), root);
+  const env = Object.fromEntries(['PRODUCT', 'DESIGNER', 'DEVELOPER'].flatMap(name => [[`FEISHU_${name}_APP_ID`, `app-${name}`], [`FEISHU_${name}_APP_SECRET`, 'fake']]));
+  for (const role of ['product', 'designer', 'developer']) await bindRole(root, 'web-studio', role, role, env);
+  const legacy = { groups: { old: { id: 'old-project', chatId: 'old', name: '旧项目', stage: 'done', createdAt: '2026-01-01T00:00:00Z' } }, archived: [], proposals: {} };
+  await writeFile(path.join(root, 'data/state.json'), JSON.stringify(legacy));
+  const cards = [], texts = [];
+  let callbacks;
+  const feishu = { listChats: async () => [], sendText: async (_chat, text) => { texts.push(text); }, sendCard: async (_chat, card) => { cards.push(card); return 'card-message'; }, patchCard: async () => {} };
+  const team = createTeam({ root, env: { TEAM_MODE: mode }, transport: options => { callbacks = options; return feishu; } });
   const server = await startPreview({ root, assetsRoot: process.cwd(), flow: team.flow, feishu, recorder: team.recorder, workbenchPort: 0, modelPort: 0 });
   try {
     const base = `http://127.0.0.1:${server.workbenchPort}`;
-    assert.equal((await (await fetch(base + '/api/config')).json()).teamMode, mode);
-    assert.equal((await fetch(base + '/api/team')).status, 404);
-    const response = await fetch(base + '/api/demand', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workbench': '1' }, body: JSON.stringify({ text: '做一个报名页', requestId: 'test-mode' }) });
-    assert.equal(response.status, 200);
-    const result = await response.json();
-    const project = await team.flow.waitForIdle(result.chatId);
-    assert.equal(project.error, null);
-    assert.equal(project.stage, 'clarifying');
-    assert.equal(calls, 1);
-    assert.equal(groups, mode === 'projects' ? 1 : 0);
-    assert.equal(result.chatId, mode === 'projects' ? 'new-project-group' : 'entry');
-    if (mode === 'basic') {
-      await assert.rejects(readFile(path.join(root, 'data/team.json')), { code: 'ENOENT' });
-      assert.equal(project.dedicated, undefined);
-    } else {
-      assert.equal(project.dedicated, true);
-      assert.equal(JSON.parse(await readFile(path.join(root, 'workspace', project.id, 'context/project.json'), 'utf8')).stage, 'clarifying');
-    }
+    assert.equal((await (await fetch(base + '/api/config')).json()).legacyWritable, false);
+    const response = await fetch(base + '/api/demand', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workbench': '1' }, body: JSON.stringify({ text: '新网页' }) });
+    assert.equal(response.status, 400);
+    await callbacks.onMessage({ chatId: 'old', role: 'product', chatType: 'group', senderType: 'user', text: '继续做' });
+    assert.match(texts.at(-1), /已归档/);
+    await callbacks.onMessage({ chatId: 'entry', role: 'product', chatType: 'p2p', senderType: 'user', text: '做一个新网页' });
+    assert.equal(cards.length, 1);
+    assert.equal((await readFile(path.join(root, 'data/state.json'), 'utf8')), JSON.stringify(legacy));
   } finally { await server.close(); }
 }));

@@ -2,6 +2,10 @@ import { startPreview } from './preview.mjs';
 import { createTeam } from './team.mjs';
 import { teamModeNames, resolveTeamMode } from './team-mode.mjs';
 import { extraCredentials } from './packages/bindings.mjs';
+import { bindRole, readBindings } from './packages/bindings.mjs';
+import { installPackage, listPackages } from './packages/store.mjs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readDeployment } from './setup/deployment.mjs';
 
 process.loadEnvFile();
@@ -11,6 +15,16 @@ for (const role of selectedMode === 'packages' ? [] : ['product', 'designer', 'd
   const prefix = `FEISHU_${role.toUpperCase()}_`;
   if (!process.env[`${prefix}APP_ID`] || !process.env[`${prefix}APP_SECRET`]) throw new Error(`缺少配置：${prefix}APP_ID 或 ${prefix}APP_SECRET`);
   credentials[role] = { appId: process.env[`${prefix}APP_ID`], appSecret: process.env[`${prefix}APP_SECRET`] };
+}
+if (selectedMode !== 'packages') {
+  const root = process.cwd();
+  if (!(await listPackages(root)).some(pack => pack.id === 'web-studio')) {
+    await installPackage(path.resolve(fileURLToPath(new URL('../team-packages/web-studio', import.meta.url))), root);
+  }
+  const bound = await readBindings(root, 'web-studio');
+  for (const role of ['product', 'designer', 'developer']) {
+    if (!bound.roles[role]) await bindRole(root, 'web-studio', role, role, process.env);
+  }
 }
 // 工作台用 PREVIEW_PORT（默认 4870），模型写的页面用下一个端口
 const port = Number(process.env.PREVIEW_PORT || 4870);

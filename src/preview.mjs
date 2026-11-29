@@ -45,7 +45,7 @@ export async function startPreview({ root = process.cwd(), assetsRoot = root, ho
       } catch { return send(res, 404, '页面尚未生成', false, 'text/plain; charset=utf-8'); }
     }
     if (req.method === 'GET' && url.pathname === '/api/state' && flow) return send(res, 200, JSON.stringify(await flow.getState()), false, 'application/json; charset=utf-8');
-    if (req.method === 'GET' && url.pathname === '/api/config') return send(res, 200, JSON.stringify({ modelBase: previewBase, teamMode: flow?.mode || (flow?.projects ? 'projects' : 'basic') }), false, 'application/json; charset=utf-8');
+    if (req.method === 'GET' && url.pathname === '/api/config') return send(res, 200, JSON.stringify({ modelBase: previewBase, teamMode: flow?.mode || (flow?.projects ? 'projects' : 'basic'), legacyWritable: flow?.legacyWritable !== false }), false, 'application/json; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/api/context' && flow?.projects) {
       const p = await flow.getProjectById(url.searchParams.get('projectId'));
       if (!p) return send(res, 404, '项目不存在', false, 'text/plain; charset=utf-8');
@@ -116,7 +116,7 @@ export async function startPreview({ root = process.cwd(), assetsRoot = root, ho
       catch { return send(res, 404, '工作台尚未生成', false, 'text/plain; charset=utf-8'); }
     }
     if (req.method === 'GET' && ['/', '/teams'].includes(url.pathname)) {
-      try { return send(res, 200, await readFile(path.join(assetsRoot, (await listPackages(root)).length ? 'web/teams.html' : 'web/index.html'), 'utf8')); }
+      try { return send(res, 200, await readFile(path.join(assetsRoot, flow?.mode === 'packages' || (await listPackages(root)).length ? 'web/teams.html' : 'web/index.html'), 'utf8')); }
       catch { return send(res, 404, '团队工作台尚未生成', false, 'text/plain; charset=utf-8'); }
     }
     if (req.method === 'POST' && ['/api/demand', '/api/message', '/api/action', '/api/team/admin-identity'].includes(url.pathname) && flow) {
@@ -164,7 +164,7 @@ export async function startPreview({ root = process.cwd(), assetsRoot = root, ho
           const result = await flow.packages.message({ chatId: data.chatId, role: data.role, text: data.text, senderType: 'user', actor, ...packageActor });
           return send(res, 200, JSON.stringify(result), false, 'application/json; charset=utf-8');
         }
-        if (flow.legacyWritable === false) throw Error('此安装仅运行团队包项目，请从团队工作台创建项目');
+        if (flow.legacyWritable === false) throw Error('旧网页项目已归档，请从团队工作台创建项目');
         if (url.pathname === '/api/demand' && flow.projects) {
           if (typeof data.text !== 'string' || !data.text.trim() || data.text.length > 4000) throw Error('消息为空或过长');
           const requestId = data.requestId || randomUUID();
