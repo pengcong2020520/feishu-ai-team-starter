@@ -23,7 +23,7 @@ export function cardView(card) {
   if (projectId && kind) view.imageUrl = `/p/${encodeURIComponent(projectId)}/shot/${kind}`;
   return view;
 }
-export function createRecorder(root = process.cwd()) {
+export function createRecorder(root = process.cwd(), { changeFeed } = {}) {
   const directory = path.join(root, 'data/messages');
   const file = chatId => path.join(directory, `${createHash('sha256').update(chatId).digest('hex')}.jsonl`);
   const listeners = new Set();
@@ -35,6 +35,7 @@ export function createRecorder(root = process.cwd()) {
         await mkdir(directory, { recursive: true });
         const record = { at: new Date().toISOString(), chatId, ...event };
         await appendFile(file(chatId), JSON.stringify(record) + '\n');
+        try { changeFeed?.publish('message', record.projectId || chatId); } catch (error) { console.error(`消息变更通知失败：${error.message}`); }
         for (const fn of listeners) fn(record);
       });
       writes.set(chatId, task);
