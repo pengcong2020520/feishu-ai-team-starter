@@ -6,7 +6,7 @@
 
 1. 复制 `examples/team-package/` 到 `team-packages/<你的包名>/`。
 2. 修改 `manifest.json` 的 `id`、`name`、`version`、作者和描述；同步维护角色、技能、工作目录、成果与 `files` 清单。
-3. 可选的团队业务知识放进 `knowledge/*.md`，在清单 `knowledge.pages` 与 `files` 中声明；字段和示例见 [Wiki 知识层](docs/Wiki知识层.md)。运行中的项目资料和个人协作记忆不作为团队包自动分享。
+3. 可选的团队业务知识放进 `knowledge/*.md`，在清单 `knowledge.pages` 与 `files` 中声明；字段和示例见 [Wiki 知识层](docs/guides/wiki-and-memory.md)。运行中的项目资料和个人协作记忆不作为团队包自动分享。
 4. 在 `agents/` 写角色职责，在 `skills/` 写任务方法，在 `collaboration/SKILL.md` 写协作关系，在 `collaboration/workflow.json` 写调度顺序。
 5. 在 `examples` 中给出一条真实可执行的示例需求和预期成果。复用第三方内容时保留来源、版本和许可证。
 
@@ -28,9 +28,9 @@ node scripts/team-pack.mjs export team-packages/my-team /tmp/my-team.team.json
 
 你可以分享 `.team.json`，也可以把包放进自己的 GitHub 仓库，提供包含完整提交号的目录链接。要让项目读者发现你的团队，请[提交 Issue](https://github.com/pengcong2020520/feishu-ai-team-starter/issues/new)，说明用途、角色分工、安装地址和示例成果。
 
-完整格式见[团队包标准](docs/AI团队包规范.md)。需要 Coding Agent 协助打包时，使用 [team-packager Skill](skills/team-packager/SKILL.md)。
+完整格式见[团队包标准](docs/reference/team-pack-spec.md)。需要 Coding Agent 协助打包时，使用 [team-packager Skill](skills/team-packager/SKILL.md)。
 
-把最终正文或报告声明为最终交付任务的产物，并将该任务接到 `approval: "accept"` 的关口；不要把归档说明当作成品。平台据此展示档案成果，并检查最终 Markdown 的完整性。实际体验步骤见[工作台与成品复现](docs/工作台与成品复现.md)。
+把最终正文或报告声明为最终交付任务的产物，并将该任务接到 `approval: "accept"` 的关口；不要把归档说明当作成品。平台据此展示档案成果，并检查最终 Markdown 的完整性。实际体验步骤见[工作台与成品复现](docs/guides/workbench-and-archive.md)。
 
 ## 改进角色与 Skill
 
@@ -62,7 +62,7 @@ npm run smoke
 | 安装、扫码和常驻服务 | `setup.mjs`、`src/setup/`、`scripts/service.mjs` |
 | 内置团队及上游适配 | `team-packages/`、`src/packages/newtype.mjs`、`scripts/adapt-tradingagents.mjs` |
 
-模块之间的关系见[施工图](docs/施工图.md)。Coding Agent 开工前读取 [AGENTS.md](AGENTS.md)。
+模块之间的关系见[施工图](docs/architecture/blueprint.md)。Coding Agent 开工前读取 [AGENTS.md](AGENTS.md)。
 
 ## 提交 Issue 或 PR
 

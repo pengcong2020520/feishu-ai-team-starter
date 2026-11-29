@@ -15,5 +15,6 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: node scripts/check-legacy-freeze.mjs
+      - run: node scripts/check-doc-links.mjs
       - run: npm test
       - run: npm run smoke

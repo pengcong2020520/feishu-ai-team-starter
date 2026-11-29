@@ -32,7 +32,7 @@ export function deploymentLines(record) {
   if (record.location !== 'remote') return [];
   const s = record.server, ssh = ['ssh', '-p', String(s.port), ...(s.identityFile ? ['-i', s.identityFile] : []), `${s.user}@${s.host}`].map(quoteShell).join(' ');
   return [`已选择服务器 ${s.user}@${s.host}:${s.port}，部署目录 ${s.directory}。本机不扫码、不启动机器人。`,
-    `Coding Agent 下一步：用 ${ssh} 检查远端系统、Node.js 24、Git、联网与目录权限；按 docs/部署与常驻.md 完成远端安装。`,
+    `Coding Agent 下一步：用 ${ssh} 检查远端系统、Node.js 24、Git、联网与目录权限；按 docs/getting-started/03-deploy.md 完成远端安装。`,
     '首次 SSH 连接需由用户核对主机指纹；不关闭主机校验，不把密码或私钥内容写进配置。',
     `在远端代码目录运行 node setup.mjs deploy server --here，再运行 node setup.mjs；扫码页和工作台通过 SSH 隧道访问。`,
     '若迁移已有安装，必须先停用原机自启和连接，再备份迁移 .env、data、workspace 及会话目录；不得把旧项目丢掉后重建机器人。'];
