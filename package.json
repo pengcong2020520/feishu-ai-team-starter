@@ -11,6 +11,7 @@
     "stop": "node scripts/service.mjs stop",
     "status": "node scripts/service.mjs status",
     "test": "node --test test/*.test.mjs",
+    "check:legacy": "node scripts/check-legacy-freeze.mjs",
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
