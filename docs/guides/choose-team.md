@@ -1,15 +1,13 @@
-# 飞书 AI 团队 · 版本导航
+# 选择一支团队
 
-新安装统一使用团队包。先问用户要做网页、完整应用、投研、内容还是自定义工作流，再只安装所选团队。包内角色、Skill、Wiki、Workspace 和声明式 workflow 决定协作方式；旧项目保留创建时锁定的版本。
+选择与你希望交付的成果对应的团队。工作台聚焦当前团队，可从“团队生态”切换；每个项目锁定创建时的团队版本。
 
-| 团队 | 用途 | 安装入口 |
-| --- | --- | --- |
-| 筑页 | 产品经理、设计、程序员协作交付网页 | [开放团队包提示词](../agents/prompts/ecosystem.md) |
-| 筑域 | 五角色交付前后端、SQLite、测试和本机应用 | [开放团队包提示词](../agents/prompts/ecosystem.md) |
-| 观澜 | 五角色公开资料投研 | [开放团队包提示词](../agents/prompts/ecosystem.md) |
-| 文枢 | 八角色内容生产 | [开放团队包提示词](../agents/prompts/ecosystem.md) |
-| 自定义 | 导入或分享自己的 Agent 团队 | [团队包规范](../reference/team-pack-spec.md) |
+| 团队 | 包 ID | 适合的目标 | 额外准备 |
+| --- | --- | --- | --- |
+| 筑页 | `web-studio` | PRD、设计与静态网页 | 无 |
+| 筑域 | `app-studio` | 前端、HTTP 后端、SQLite、测试与本机应用 | Docker |
+| 观澜 | `investment-lab` | 公开资料研究报告 | PDF 阅读安装 Poppler |
+| 文枢 | `newtype-editorial` | 选题、研究、写作、编辑和归档 | 安装时下载 Newtype 固定版本 |
+| 自定义 | 作者定义 | 自己的角色、Skill、协作流程与知识 | 按团队说明准备 |
 
-`node setup.mjs mode packages` 是新安装路径，只连接所选团队的机器人。旧启航版 `basic` 和领航版 `projects` 的安装仍可启动，但旧网页项目与 `/legacy` 只读；原机器人发起的新网页项目转给筑页团队包，创建独立项目群。原提示词保留在[启航版兼容说明](../agents/prompts/basic.md)和[领航版兼容说明](../agents/prompts/projects.md)。没有 `TEAM_MODE` 的旧安装按既有项目状态识别，避免切错模式。
-
-个人知识与连续记忆按[Wiki 提示词](../agents/prompts/knowledge.md)维护；服务部署和常驻按[部署说明](../getting-started/03-deploy.md)操作。`learn` 分支用于学习历史实现，不用于安装现行服务。
+安装命令与扫码顺序集中在[安装教程](../getting-started/01-install-and-feishu.md)。希望调整现成团队时，可通过[管理员私聊](admin-assistant.md)建立个人草稿。已有启航版或领航版请看[迁移指南](migration-from-legacy.md)。
