@@ -2,6 +2,7 @@ import { createLegacyCoordinator } from './projects/coordinator.mjs';
 import { createFeishu } from './feishu.mjs';
 import { createFlow } from './flow/index.mjs';
 import { createRecorder } from './workbench/recorder.mjs';
+import { createChangeFeed } from './workbench/change-feed.mjs';
 import { createProjectManager } from './projects/manager.mjs';
 import { resolveTeamMode } from './team-mode.mjs';
 import { createPackageEngine } from './packages/engine.mjs';
@@ -13,7 +14,8 @@ import { createPackageConnections } from './packages/connections.mjs';
 export function createTeam({ root = process.cwd(), env = process.env, credentials, workbenchBase, previewBase, agent, transport = createFeishu } = {}) {
   const mode = resolveTeamMode({ root, env });
   const legacyEnabled = mode !== 'packages';
-  const recorder = createRecorder(root);
+  const changeFeed = createChangeFeed(root);
+  const recorder = createRecorder(root, { changeFeed });
   let flow, projects, packageProjects, packages, lobby, legacyCoordinate;
   const feishu = transport({ credentials, recorder,
     roleOrder: async chatId => { const p = await packages.get(chatId); return p ? p.roles.map(r => p.botBindings[r.id]).filter(Boolean) : Object.keys(credentials || {}); },
@@ -32,12 +34,14 @@ export function createTeam({ root = process.cwd(), env = process.env, credential
   flow = createFlow({ root, feishu, recorder, projects, workbenchBase, previewBase, ...(agent ? { agent } : {}) });
   legacyCoordinate = createLegacyCoordinator({root,flow,recorder,agent});
   packageProjects = projects || createProjectManager({ root, feishu, recorder, env });
-  packages = createPackageEngine({ root, feishu, recorder, projects: packageProjects, workbenchBase, bindings: id => readBindings(root, id), ...(agent ? { agent } : {}) });
+  packages = createPackageEngine({ root, feishu, recorder, projects: packageProjects, changeFeed, workbenchBase, bindings: id => readBindings(root, id), ...(agent ? { agent } : {}) });
   lobby = createPackageLobby({ root, engine: packages, projects: packageProjects, feishu, recorder });
   packages.newProject = event => lobby.message(event);
   flow.packageLobby = lobby;
   flow.packages = packages;
   flow.packageProjects = packageProjects;
+  flow.changeFeed = changeFeed;
+  flow.mode = mode;
   flow.legacyWritable = legacyEnabled;
   flow.connections = createPackageConnections({ root, feishu, projects: packageProjects });
   // 旧编排扫描 workspace 时会把未知目录视为已完成；团队包项目由自己的持久化状态补入。

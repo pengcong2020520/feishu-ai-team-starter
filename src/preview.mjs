@@ -45,7 +45,7 @@ export async function startPreview({ root = process.cwd(), assetsRoot = root, ho
       } catch { return send(res, 404, '页面尚未生成', false, 'text/plain; charset=utf-8'); }
     }
     if (req.method === 'GET' && url.pathname === '/api/state' && flow) return send(res, 200, JSON.stringify(await flow.getState()), false, 'application/json; charset=utf-8');
-    if (req.method === 'GET' && url.pathname === '/api/config') return send(res, 200, JSON.stringify({ modelBase: previewBase, teamMode: flow?.projects ? 'projects' : 'basic' }), false, 'application/json; charset=utf-8');
+    if (req.method === 'GET' && url.pathname === '/api/config') return send(res, 200, JSON.stringify({ modelBase: previewBase, teamMode: flow?.mode || (flow?.projects ? 'projects' : 'basic') }), false, 'application/json; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/api/context' && flow?.projects) {
       const p = await flow.getProjectById(url.searchParams.get('projectId'));
       if (!p) return send(res, 404, '项目不存在', false, 'text/plain; charset=utf-8');
@@ -89,11 +89,10 @@ export async function startPreview({ root = process.cwd(), assetsRoot = root, ho
     }
     if (req.method === 'GET' && url.pathname === '/api/events' && flow) {
       res.writeHead(200, { ...headers(false), 'Content-Type': 'text/event-stream; charset=utf-8', Connection: 'keep-alive' });
-      let previous = '';
-      const tick = async () => { try { const value = JSON.stringify(await flow.getState()); if (value !== previous) { previous = value; res.write('event: change\ndata: {}\n\n'); } else res.write(': keepalive\n\n'); } catch { res.end(); } };
-      const unsubscribe = recorder?.subscribe(() => { res.write('event: change\ndata: {}\n\n'); });
-      void tick();
-      const timer = setInterval(tick, 2000);
+      const change = event => res.write(`event: change\ndata: ${JSON.stringify(event || {})}\n\n`);
+      const unsubscribe = flow.changeFeed ? flow.changeFeed.subscribe(change) : recorder?.subscribe(() => change({}));
+      change({ cursor: flow.changeFeed?.current() || 0 });
+      const timer = setInterval(() => res.write(': keepalive\n\n'), 25000);
       res.on('close', () => { clearInterval(timer); unsubscribe?.(); });
       return;
     }
@@ -200,5 +199,5 @@ export async function startPreview({ root = process.cwd(), assetsRoot = root, ho
     send(res, 404, '未找到', false, 'text/plain; charset=utf-8');
   });
   await Promise.all([[model, modelPort], [workbench, workbenchPort]].map(([server, port]) => new Promise((resolve, reject) => server.once('error', reject).listen(port, host, resolve))));
-  return { modelPort: model.address().port, workbenchPort: workbench.address().port, close: () => Promise.all([model, workbench].map(server => new Promise(resolve => server.close(resolve)))) };
+  return { modelPort: model.address().port, workbenchPort: workbench.address().port, close: async () => { await Promise.all([model, workbench].map(server => new Promise(resolve => server.close(resolve)))); flow?.changeFeed?.close(); } };
 }

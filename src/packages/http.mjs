@@ -10,9 +10,22 @@ export async function packageHttp({ req, res, url, root, flow, feishu, recorder,
   try {
     if (!engine) { reply(404, { error: '团队包服务未启用' }); return true; }
     if (req.method === 'GET') {
+      if (url.pathname === '/api/packages/changes') {
+        const after = Number(url.searchParams.get('after') || 0);
+        const delta = flow.changeFeed?.changes(after);
+        if (!delta) throw Error('增量游标尚未启用');
+        if (delta.reset) { reply(200, delta); return true; }
+        const ids = new Set(), messages = new Set(); let legacy = false;
+        for (const event of delta.events) {
+          const project = event.projectId && await engine.get(event.projectId);
+          if (project) { ids.add(project.id); if (event.kind === 'message') messages.add(project.id); }
+          else if (event.kind === 'message') legacy = true;
+        }
+        reply(200, { cursor: delta.cursor, reset: false, legacy, projects: await engine.snapshot([...ids]), messages: [...messages] }); return true;
+      }
       if (url.pathname === '/api/packages') {
         const packages = latestPackages(await listPackages(root)), bindings = await readBindings(root);
-        reply(200, { packages: packages.map(p => ({ ...p, bindings: bindings[p.id]?.roles || {}, feishuReady: p.roles.every(r => feishu?.connectedRoles?.().includes(bindings[p.id]?.roles?.[r.id])) })), projects: await engine.snapshot(), connection: flow.connections?.status() }); return true;
+        reply(200, { cursor: flow.changeFeed?.current() || 0, packages: packages.map(p => ({ ...p, bindings: bindings[p.id]?.roles || {}, feishuReady: p.roles.every(r => feishu?.connectedRoles?.().includes(bindings[p.id]?.roles?.[r.id])) })), projects: await engine.snapshot(), connection: flow.connections?.status() }); return true;
       }
       if (url.pathname === '/api/packages/role') {
         const projectId = url.searchParams.get('projectId'), role = url.searchParams.get('role');

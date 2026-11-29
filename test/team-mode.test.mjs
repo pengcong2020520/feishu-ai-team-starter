@@ -65,10 +65,17 @@ test('开放团队包独立模式跳过旧三机器人和旧入口群，并拦�
 }));
 
 test('团队服务可在未配置旧三机器人时启动独立团队包模式', () => fixture(async root => {
-  const probe = createServer();
-  await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
-  const port = probe.address().port;
-  await new Promise(resolve => probe.close(resolve));
+  let port;
+  for (let attempt = 0; attempt < 20 && !port; attempt++) {
+    const candidate = 20000 + Math.floor(Math.random() * 10000);
+    const probes = [createServer(), createServer()];
+    try {
+      await Promise.all(probes.map((probe, index) => new Promise((resolve, reject) => { probe.once('error', reject); probe.listen(candidate + index, '127.0.0.1', resolve); })));
+      port = candidate;
+    } catch {}
+    await Promise.all(probes.map(probe => probe.listening ? new Promise(resolve => probe.close(resolve)) : Promise.resolve()));
+  }
+  assert.ok(port, '没有找到可用的连续端口');
   await writeFile(path.join(root, '.env'), `TEAM_MODE=packages\nPREVIEW_PORT=${port}\n`);
   const child = spawn(process.execPath, [path.join(process.cwd(), 'src/main.mjs')], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
