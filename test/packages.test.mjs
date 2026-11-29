@@ -5,6 +5,7 @@ import { mkdtemp, rm, readFile, writeFile, mkdir, cp, symlink } from 'node:fs/pr
 import path from 'node:path';
 import os from 'node:os';
 import { loadPackage, installPackage, exportPackage, lockedPackage, latestPackages } from '../src/packages/store.mjs';
+import { createProjectState } from '../src/packages/project-state.mjs';
 import { validateDefinition, validatePlan } from '../src/packages/schema.mjs';
 import { createPackageEngine } from '../src/packages/engine.mjs';
 import { createRecorder } from '../src/workbench/recorder.mjs';
@@ -36,12 +37,12 @@ const press = async (engine, p, action, extra = {}) => engine.action({ chatId: p
 test('服务恢复仅接续崩溃前任务，不批准待审、恢复手工停下或反复重启的项目',()=>fixture(async root=>{
  const lock=await installPackage('examples/team-package',root),initial=createPackageEngine({root,agent:fake});
  const created=await initial.create({package:lock,text:'恢复验证'});await initial.waitForIdle(created.id);
- const file=path.join(root,'data/package-projects.json'),base=JSON.parse(await readFile(file,'utf8'));
+ const store=createProjectState(root),base=await store.load();
  for(const scenario of ['gate','interrupted','startup-failure','stopped','failed','cooldown']){
   const state=structuredClone(base),p=state.projects[0];let calls=0;
   if(scenario!=='gate'){p.stage='review';p.busy=true;p.error=scenario==='failed'?'业务错误':null;}
   if(scenario==='stopped')p.stopRequested=true;if(scenario==='cooldown')p.lastAutoRecovery=new Date().toISOString();
-  await put(root,'data/package-projects.json',state);
+  store.put(p);
   const create=()=>createPackageEngine({root,agent:async args=>{
   if(args.outputSchema?.properties?.artifacts) return fakeDelivery(args);calls++;return fake(args);}});
   let engine=create();if(scenario==='startup-failure'){await engine.list();engine=create();}
@@ -68,7 +69,7 @@ test('十分钟接续按真人和项目隔离，只有单角色点名建立上�
   await engine.followup({...base,text:'结束对话'});assert.equal((await engine.followup({...base,messageId:'m5',text:'不再接续'})).ignored,true);
   await engine.message({...base,role:'writer',mentionCount:2,messageId:'m6',text:'多人讨论'});await engine.waitForIdle(p.id);assert.equal((await engine.followup({...base,text:'接给谁'})).ignored,true);
   await engine.message({...base,role:'writer',mentionCount:1,messageId:'m7',text:'重新点名'});await engine.waitForIdle(p.id);
-  const file=path.join(root,'data/package-projects.json'),saved=JSON.parse(await readFile(file,'utf8'));saved.projects.find(x=>x.id===p.id).conversationFocus[alice.id].at=Date.now()-600001;await put(root,'data/package-projects.json',saved);
+  const store=createProjectState(root),saved=await store.load();saved.projects.find(x=>x.id===p.id).conversationFocus[alice.id].at=Date.now()-600001;store.put(saved.projects.find(x=>x.id===p.id));
   const restarted=createPackageEngine({root,projects,agent:fake});assert.equal((await restarted.followup({...base,text:'已过期'})).ignored,true);
 }));
 
@@ -369,7 +370,7 @@ test('停止会中断当前 Agent，服务重启时未完成任务不会自动�
   const engine=createPackageEngine({root,recorder:createRecorder(root),agent:async args=>{
   if(args.outputSchema?.properties?.artifacts) return fakeDelivery(args);calls++;const promise=new Promise(r=>stop=()=>r({ok:false,error:'用户停下',stats}));args.control.stop=async()=>stop();start();return promise;}});
   const p=await engine.create({package:lock,text:'测试停下'});await started;await press(engine,await engine.get(p.id),'stop');assert.match((await engine.waitForIdle(p.id)).error,/停下/);
-  const stateFile=path.join(root,'data/package-projects.json'),state=JSON.parse(await readFile(stateFile));state.projects[0].busy=true;await put(root,'data/package-projects.json',state);
+  const store=createProjectState(root),state=await store.load();state.projects[0].busy=true;store.put(state.projects[0]);
   const restarted=createPackageEngine({root,recorder:createRecorder(root),agent:async()=>{calls++;throw Error('不应自动执行');}});assert.match((await restarted.get(p.id)).error,/重启/);assert.equal(calls,1);
   await press(restarted,await restarted.get(p.id),'end');
   const ended=(await restarted.snapshot())[0];assert.equal(ended.ended,true);assert.equal(ended.stageName,'已结束');assert.deepEqual(ended.currentActions,[]);
