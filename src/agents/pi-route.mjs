@@ -22,7 +22,7 @@ export function piRouteModel(env = process.env) {
   const rates = budgetRates(env);
   const model = {
     id, name: id, api: 'anthropic-messages', provider: 'team-gateway', baseUrl,
-    reasoning: false, input: ['text'],
+    reasoning: false, input: env.MODEL_VISION_INPUT === '1' ? ['text', 'image'] : ['text'],
     cost: rates ? { input: rates.input, output: rates.output, cacheRead: rates.cacheRead, cacheWrite: rates.cacheWrite } : { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 128000, maxTokens: 1024,
   };

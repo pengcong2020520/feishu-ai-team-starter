@@ -91,6 +91,8 @@ flowchart LR
 
 执行通道彼此独立：正式任务默认 3 并发，Pi 路由与问答默认 16 并发，管理员保留 1 个专用名额。可用 `AGENT_CONCURRENCY` 和 `FAST_CONCURRENCY` 分别调整前两者；Pi 回退 SDK 时先释放快车道名额。
 
+飞书群里发 PDF、XLSX、CSV、文本或图片时，机器人会从原消息下载附件并提取内容，记录在本项目讨论里。机器人应用需开通 `im:resource`；PDF 文字提取需要安装 Poppler；图片识读需在 `.env` 配置支持图片输入的 `MODEL_VISION_NAME`（沿用同一模型接口）。每条消息最多读 3 个附件、每个 8 MB；扫描版 PDF、旧版 `.xls` 和无法识别的图片会明确标为未读，不会假装看过。
+
 需要控制用量时，可在 `.env` 设置 `AGENT_PROJECT_BUDGET_USD` 及模型输入、输出的百万 token 价格；服务按项目记录费用估算，超出后暂停新调用。配置字段和计费局限见[团队包规范](docs/AI团队包规范.md)。
 
 ### 让 Coding Agent 帮你搭建

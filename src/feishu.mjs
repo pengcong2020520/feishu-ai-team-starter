@@ -5,6 +5,8 @@ import { createFeishuLogger } from './feishu-logger.mjs';
 import { createMessageReceiver, eventIdentity } from './projects/events.mjs';
 import { recipient } from './projects/directory.mjs';
 import { documentTransport } from './feishu-documents.mjs';
+import { boundedResource, resolveInboundAttachments } from './attachments/inbound.mjs';
+import { describeInboundImage } from './attachments/vision.mjs';
 
 const err = e => {
   const d = e?.response?.data;
@@ -36,14 +38,20 @@ export const timed = (promise, ms, what) => {
   return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
 };
 
-export function createFeishu({ credentials, onMessage, onAction, onDiscussion, onUnaddressed, observe, shouldRecord, recorder, roleOrder, logger = console, uploadMs = 60000, sdk = Lark }) {
+export function createFeishu({ credentials, onMessage, onAction, onDiscussion, onUnaddressed, observe, shouldRecord, recorder, roleOrder, logger = console, uploadMs = 60000, sdk = Lark, describeImage = describeInboundImage }) {
   const names = Object.keys(credentials);
   const sdkLogger = createFeishuLogger(logger);
   const clients = Object.fromEntries(names.map(role => [role, new sdk.Client({ ...credentials[role], logger: sdkLogger })]));
   const sockets = [];
   const connected = new Set(), connecting = new Map();
   const ids = new Map();
-  const receive = createMessageReceiver({ ids, onMessage, onDiscussion, onUnaddressed, observe, shouldRecord, recorder, roleOrder: roleOrder || names });
+  const download = async ({ messageId, key, type, role }) => {
+    const resource = await withRetry(() => clients[role].im.v1.messageResource.get({ path: { message_id: messageId, file_key: key }, params: { type } }));
+    return boundedResource(resource.getReadableStream());
+  };
+  const receive = createMessageReceiver({ ids, onMessage, onDiscussion, onUnaddressed, observe, shouldRecord, recorder, roleOrder: roleOrder || names,
+    resolveAttachments: args => resolveInboundAttachments({ ...args, download, describeImage: image => describeImage(image) }),
+  });
   const owner = new Map();
   const cardChats = new Map();
   const pick = (chatId, role) => clients[role ?? owner.get(chatId) ?? 'product'];
