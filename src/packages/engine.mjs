@@ -19,6 +19,7 @@ import { newProjectRequest } from './lobby.mjs';
 import { createDocumentSync } from './documents.mjs';
 import { applicationView } from './app-runner.mjs';
 import { runPlatformHook } from './hooks.mjs';
+import { createProjectState } from './project-state.mjs';
 
 const automaticReviewPolicy = '本项目创建者已选择平台自动审核模式：工作流的非问答确认关口由独立自动审核执行，审核通过后由平台写入 source=auto-review 的正式关口记录。这是已获授权的执行模式，不是跳过关口。包内一般的“等待用户/真人确认”措辞在这些关口按本模式执行；专业内容要求、问答补充、文件契约及对外发布授权不变。不能仅因缺少人工点击而拒绝合格交付，也不能假称真人已阅读。只有实际内容/依据不足才拒绝。';
 const copy = value => structuredClone(value);
@@ -37,7 +38,7 @@ export function teamCard({ title, text, color = 'blue', buttons = [], links = []
 }
 
 export function createPackageEngine({ root = process.cwd(), agent = runAgent, recorder, feishu, projects, changeFeed, bindings = () => ({}), workbenchBase = 'http://127.0.0.1:4870' } = {}) {
-  const file = path.join(root, 'data/package-projects.json');
+  const stateStore = createProjectState(root);
   let state = { projects: [], requests: {} }, writes = Promise.resolve();
   // Ephemeral display telemetry; never persisted or used to advance the workflow.
   const liveActivities = new Map();
@@ -52,18 +53,20 @@ export function createPackageEngine({ root = process.cwd(), agent = runAgent, re
   const interrupted = new Set();
   const jobs = new Map(), controls = new Map(), conversations = new Map(), mutations = new Map(), creating = new Map();
   const ready = (async () => {
-    try { state = JSON.parse(await readFile(file, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    state = await stateStore.load();
+    const changed = new Set();
     for (const p of state.projects) {
       if (p.busy) {
         if (!p.error && !p.ended && !p.stopRequested) p.recoveryPending = true;
         p.busy = false; p.error = '团队服务重启过，这一步未完成，请重试'; p.running = []; p.cardId = randomUUID(); p.cardSent = false;
+        changed.add(p.id);
       }
       if (p.recoveryPending && p.error === '团队服务重启过，这一步未完成，请重试' && !p.ended && !p.stopRequested) interrupted.add(p.id);
     }
-    for (const p of state.projects) for (const [id, item] of Object.entries(p.groupMessages || {})) if (['queued','routed','failed'].includes(item.status)) delete p.groupMessages[id];
-    await atomicJson(file, state);
+    for (const p of state.projects) for (const [id, item] of Object.entries(p.groupMessages || {})) if (['queued','routed','failed'].includes(item.status)) { delete p.groupMessages[id]; changed.add(p.id); }
+    for (const id of changed) stateStore.put(state.projects.find(p => p.id === id));
   })();
-  const save = projectId => { const snapshot = copy(state); const task = writes.then(async () => { await atomicJson(file, snapshot); try { changeFeed?.publish('project', projectId); } catch (error) { console.error(`工作台变更通知失败：${error.message}`); } }); writes = task.catch(() => {}); return task; };
+  const save = (projectId, requestId) => { const project = copy(state.projects.find(p => p.id === projectId)); const request = requestId ? copy(state.requests[requestId]) : null; const task = writes.then(async () => { stateStore.put(project, requestId, request); try { changeFeed?.publish('project', projectId); } catch (error) { console.error(`工作台变更通知失败：${error.message}`); } }); writes = task.catch(() => {}); return task; };
   const saveHistory = p => { const snapshot = copy(p.history); const task = writes.then(() => atomicJson(path.join(dir(p), 'context/task-history.json'), snapshot)); writes = task.catch(() => {}); return task; };
   const find = id => state.projects.find(p => p.id === id || p.chatId === id);
   const dir = p => path.join(root, 'workspace', p.id);
@@ -358,7 +361,7 @@ export function createPackageEngine({ root = process.cwd(), agent = runAgent, re
         const prepared = projects ? await projects.prepare({ projectId: id, text, identity, sourceChatId, options: { ...options, memberIds: options.memberIds || [], channel, groupLabel: pack.manifest.name.split(/[·｜]/)[0].trim(), botRoles: teamBotRoles, approvalStages }, requestId: `package-${requestId}` }) : { id, chatId: `web:${id}`, name: projectLabel(text, options.name), dedicated: false, createdAt: new Date().toISOString() };
         const p = { ...prepared, reviewMode, approvalStages, demand: text, package: { id: pack.manifest.id, version: pack.manifest.version, hash: pack.hash }, packageName: pack.manifest.name, botBindings: copy(botBindings), roles: pack.manifest.roles.map(({ id, name, color }) => ({ id, name, color })), stage: pack.workflow.entry, visits: {}, stepsTaken: 0, entered: false, sessions: {}, history: [], busy: true, error: null, cardId: randomUUID(), running: [], feedback: '' };
         await initializeWorkspace(pack, dir(p)); await atomicJson(path.join(dir(p), 'context/package-lock.json'), { ...p.package, bindings: p.botBindings });
-        state.projects.push(p); state.requests[requestId] = { fingerprint, projectId: p.id }; await save(p.id); await sync(p);
+        state.projects.push(p); state.requests[requestId] = { fingerprint, projectId: p.id }; await save(p.id, requestId); await sync(p);
         for (const row of intake) {
           const text = row.text || (row.kind === 'card' ? `${row.card?.title || ''}\n${row.card?.text?.join('\n') || ''}` : '');
           if (text) await record(p, { kind: row.kind === 'user' ? 'user' : 'text', role: row.role, actor: row.actor, text, source: '建项前讨论', originalAt: row.at });
