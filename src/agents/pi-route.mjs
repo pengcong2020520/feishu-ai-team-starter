@@ -5,6 +5,7 @@ import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completio
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy';
 import { randomUUID } from 'node:crypto';
 import { budgetRates } from './budget.mjs';
+import { piTurnGuard } from './pi-guard.mjs';
 
 const MAX_PROMPT_CHARS = 24000;
 
@@ -64,7 +65,7 @@ export async function runPiRoute({ prompt, outputSchema, timeoutMs = 60000, runt
   const started = Date.now();
   const stats = { turns: 0, durationMs: 0, inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 };
   if (typeof prompt !== 'string' || prompt.length > MAX_PROMPT_CHARS) return { ok: false, error: '路由上下文过长，请缩短最近讨论', stats };
-  let agent, timer;
+  let agent, timer, guard;
   try {
     if (runtimeRoot && !runtimeRoot.startsWith('/')) throw Error('运行目录必须是绝对路径');
     const rates = budgetRates(env);
@@ -82,26 +83,23 @@ export async function runPiRoute({ prompt, outputSchema, timeoutMs = 60000, runt
       },
       streamFn: models.streamSimple.bind(models),
     });
+    guard = piTurnGuard(agent, stats, { mode: 'route', budgetUsd, env });
     const deadline = new Promise((_, reject) => { timer = setTimeout(() => { agent.abort(); reject(Error('Pi 路由超时')); }, timeoutMs); });
     await Promise.race([agent.prompt(`${prompt}\n\n输出 JSON 结构：${JSON.stringify(outputSchema)}`), deadline]);
+    guard.collect();
+    if (guard.reason) throw Error(guard.reason);
     const replies = agent.state.messages.filter(message => message.role === 'assistant');
-    for (const reply of replies) {
-      stats.turns++;
-      stats.inputTokens += reply.usage?.input || 0;
-      stats.outputTokens += reply.usage?.output || 0;
-      stats.cacheReadInputTokens += reply.usage?.cacheRead || 0;
-      stats.cacheCreationInputTokens += reply.usage?.cacheWrite || 0;
-      stats.costUsd = (stats.costUsd || 0) + (reply.usage?.cost?.total || 0);
-    }
     const reply = replies.at(-1);
     if (!reply || reply.stopReason !== 'stop') throw Error(reply?.errorMessage || 'Pi 路由未完成');
     const text = reply.content.filter(block => block.type === 'text').map(block => block.text).join('');
     const structured = parseRoute(text, outputSchema);
     return { ok: true, text, structured, sessionId: null, stats };
   } catch (error) {
-    return { ok: false, text: '', error: error.message, sessionId: null, stats };
+    guard?.collect();
+    return { ok: false, text: '', error: error.message, sessionId: null, limitExceeded: Boolean(guard?.reason), stats };
   } finally {
     clearTimeout(timer);
+    guard?.collect(); guard?.close();
     stats.durationMs = Date.now() - started;
   }
 }

@@ -38,7 +38,7 @@ export const timed = (promise, ms, what) => {
   return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
 };
 
-export function createFeishu({ credentials, onMessage, onAction, onDiscussion, onUnaddressed, observe, shouldRecord, recorder, roleOrder, logger = console, uploadMs = 60000, sdk = Lark, describeImage = describeInboundImage }) {
+export function createFeishu({ credentials, onMessage, onAction, onDiscussion, onUnaddressed, observe, shouldRecord, recorder, roleOrder, visionProject, logger = console, uploadMs = 60000, sdk = Lark, describeImage = describeInboundImage }) {
   const names = Object.keys(credentials);
   const sdkLogger = createFeishuLogger(logger);
   const clients = Object.fromEntries(names.map(role => [role, new sdk.Client({ ...credentials[role], logger: sdkLogger })]));
@@ -50,7 +50,7 @@ export function createFeishu({ credentials, onMessage, onAction, onDiscussion, o
     return boundedResource(resource.getReadableStream());
   };
   const receive = createMessageReceiver({ ids, onMessage, onDiscussion, onUnaddressed, observe, shouldRecord, recorder, roleOrder: roleOrder || names,
-    resolveAttachments: args => resolveInboundAttachments({ ...args, download, describeImage: image => describeImage(image) }),
+    resolveAttachments: args => resolveInboundAttachments({ ...args, download, describeImage: async image => describeImage({ ...image, projectDir: await visionProject?.(args.chatId) }) }),
   });
   const owner = new Map();
   const cardChats = new Map();

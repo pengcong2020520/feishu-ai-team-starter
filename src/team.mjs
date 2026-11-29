@@ -8,6 +8,8 @@ import { createPackageEngine } from './packages/engine.mjs';
 import { readBindings } from './packages/bindings.mjs';
 import { createPackageLobby } from './packages/lobby.mjs';
 import { createPackageConnections } from './packages/connections.mjs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
 
 // Existing legacy projects are read-only. All new project execution uses package DAGs.
 export function createTeam({ root = process.cwd(), env = process.env, credentials, workbenchBase, previewBase, agent, transport = createFeishu } = {}) {
@@ -16,6 +18,10 @@ export function createTeam({ root = process.cwd(), env = process.env, credential
   const recorder = createRecorder(root, { changeFeed });
   let flow, projects, packageProjects, packages, lobby;
   const feishu = transport({ credentials, recorder,
+    visionProject: async chatId => {
+      const project = await packages?.get(chatId);
+      return project ? path.join(root, 'workspace', project.id) : path.join(root, 'data', 'inbound-vision', createHash('sha256').update(chatId).digest('hex'));
+    },
     roleOrder: async chatId => { const p = await packages.get(chatId); return p ? p.roles.map(r => p.botBindings[r.id]).filter(Boolean) : Object.keys(credentials || {}); },
     observe: (identity, name) => (packageProjects || projects)?.observe(identity, name),
     onDiscussion: async event => (await packages.get(event.chatId)) ? packages.syncContext(event.chatId) : undefined,
