@@ -2,7 +2,7 @@
 
 一份包是作者设计好的整支团队：角色提示词、Skill、协作关系、可执行流程、工作区、Wiki 知识和交付标准。安装后由飞书群或本机工作台承接项目目标，平台调度 Agent。包本身不启动独立服务，也不能执行安装脚本。
 
-平台版本与团队能力分开。启航版、领航版继续保留；需要新建飞书项目群和人员分工的团队使用领航版。启航版可在本机体验团队包，原来的单群网页流程保持兼容。旧项目不会自动迁移。
+新安装统一使用团队包；每个项目锁定创建时的版本。旧安装与只读档案见[迁移指南](../guides/migration-from-legacy.md)。
 
 ## 内置团队
 
@@ -30,7 +30,7 @@ LICENSE
 THIRD_PARTY_NOTICES.md      # 使用第三方内容时保留
 ```
 
-以 `src/packages/schema.mjs` 的 Zod 严格校验器为机器规范；可复制完整的 `examples/team-package/` 作为第四支自定义团队，无需改平台代码。清单不接受未知字段。
+以 `src/packages/schema.mjs` 的 Zod 严格校验器为机器规范；可复制完整的 `examples/team-package/` 作为自定义团队，无需改平台代码。清单不接受未知字段。
 
 | manifest 字段 | 含义 |
 | --- | --- |
@@ -115,11 +115,7 @@ node scripts/team-pack.mjs bots newtype-editorial
 
 网络能力由平台 MCP 工具提供。WebFetch 映射为只读公网 HTTPS 的 read_url，返回来源与抓取时间；拒绝内网、保留地址，校验每次重定向并固定 DNS 解析地址。本机代理使用 198.18/15 Fake-IP 时，通过固定公网 DoH 服务核实真实公网地址再连接，不放行该保留网段。WebSearch 有 `BRAVE_SEARCH_API_KEY` 时使用 Brave，未配置时使用免费 Bing RSS；结果只是线索，需核验原文，不能把模型记忆当作实时搜索结果。WebFetch 同时提供 HTML/文本/JSON 的 read_url 与文字型 PDF 的 read_pdf（依赖 Poppler；物理页码）。扫描件 OCR、音视频未接入。Calculate 映射确定性运算，输入口径仍须研究者核对。
 
-模型档位通过可选的 MODEL_STRONG_NAME / MODEL_FAST_NAME 配置，未填写沿用 MODEL_NAME。团队包群路由、普通只读问答、独立只读审核及项目档案整理走 Pi；问答按角色授权读取项目文件、Wiki，审核须实际读取所有受检产物，Pi 未完成时回退 SDK。纯文本任务可显式声明 `execution: "pi"`，只允许本任务 Skill 与声明交付文件；默认单轮输出上限为 12000 token，可用 `PI_WORK_MAX_OUTPUT_TOKENS` 在 4096～32768 间调整。Pi 已写入交付后失败不自动回退 SDK，需检查产物后手动重试；代码、测试、部署仍由 SDK 执行。`MODEL_PI_API` 可选 Anthropic Messages、OpenAI Chat Completions 或 OpenAI Responses，并可单独配置 `MODEL_PI_BASE_URL`、`MODEL_PI_API_KEY`；地址与主模型接口不同时必须提供独立的 `MODEL_PI_API_KEY`；SDK 写任务仍需 Anthropic 兼容接口。可用 `PI_ROUTE_RUNTIME=sdk`、`PI_CHAT_RUNTIME=sdk`、`PI_REVIEW_RUNTIME=sdk`、`PI_ARCHIVE_RUNTIME=sdk` 分别回退。能力和额度以接口实际支持为准。可选 `AGENT_PROJECT_BUDGET_USD` 按项目设置美元预算，同时必须配置 `MODEL_INPUT_USD_PER_MTOK` 与 `MODEL_OUTPUT_USD_PER_MTOK`（美元/百万 token）；缓存读写价格可另设，未设按输入价估算。平台在调用前检查剩余额度，SDK 单次调用使用剩余额度上限；Pi 在每轮记录用量并在达到本次剩余额度或最大轮次时停下。Pi 失败回退 SDK 前先记入 Pi 已花费金额并重新计算余额；识图费用也按所属项目计入。实际用量持久化到 `data/agent-budget/usage.sqlite`。该数额是模型费估算，不能替代服务商账单；并发调用与供应商漏报用量可能造成少量超额。额度用尽时任务停下等待调整，不跳过工作流。
-
-并发名额按任务类型分区：正式任务默认 3 (`AGENT_CONCURRENCY`)，Pi 路由和普通项目问答默认 16 (`FAST_CONCURRENCY`)，管理员专属 1。三条队列各自跨进程协调；轻量任务不占正式任务名额。Pi 问答失败转 SDK 时释放快车道，再排正式任务名额。
-
-入站附件按原飞书消息 ID 和资源 key 下载，同消息多机器人接收时只提取一次。支持文字型 PDF、XLSX、CSV、文本和视觉模型能识别的 PNG/JPEG/WebP；提取结果及失败状态与原话一起存入项目讨论。上限为单条消息 3 个附件、每个 8 MB，抽取内容会限长并标注截断。图片需另配 `MODEL_VISION_NAME`；未配置、供应商不支持图片或下载失败时，状态为未读，不允许 Agent 声称已看过。此能力不替代公开资料的 read_pdf 工具；扫描版 PDF 仍需 OCR。
+模型路由、并发、预算、轮次与附件参数统一见[配置参考](configuration.md)。纯文本任务可以声明 `execution: "pi"`；Pi 写入后失败不会自动回退 SDK。实际测试与部署由平台 Hook 执行，校验器保持只读。
 
 ## 作者验收
 

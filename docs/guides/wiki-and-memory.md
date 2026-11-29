@@ -12,7 +12,7 @@
 
 ## 开始使用
 
-先按已选版本完成标准 setup 和管理员连接。已有安装更新代码并重启原服务，保留数据、工作区和 SDK 会话目录；没有额外的 Wiki 开关。完整复制指令与检查顺序见 [Wiki 搭建提示词](../agents/prompts/knowledge.md)。
+先按已选版本完成标准 setup 和管理员连接。已有安装更新代码并重启原服务，保留数据、工作区和 SDK 会话目录；没有额外的 Wiki 开关。以下示例即可开始维护。
 
 ## 在飞书中使用
 
@@ -28,33 +28,7 @@
 
 管理员通过 `wiki_lookup` 查找、分段读取和查旧版；`wiki_update` 修改当前页。正文、摘要、标签、来源、更新时间和旧版本一起保存。修改必须携带刚读到的版本号，过期修改会被拒绝，防止覆盖别人刚写的内容。团队草稿差异和真实私聊记录仍在工作台“管理员调试”中查看。
 
-## 团队包声明
-
-`manifest.json` 可增加以下字段，旧包不需要迁移。`knowledge/reader.md` 同时加入 `files`。
-
-```json
-{
-  "knowledge": {
-    "format": "wiki/1",
-    "pages": [{
-      "id": "reader",
-      "title": "读者与写作约定",
-      "summary": "目标读者、篇幅及标题规则",
-      "path": "knowledge/reader.md",
-      "tags": ["读者", "写作"],
-      "sources": ["作者确认的编辑约定，2026-11-28"],
-      "status": "confirmed",
-      "links": []
-    }]
-  }
-}
-```
-
-页面使用 Markdown，每页不超过32,000字符，每包最多200页。`links` 引用同包的页面 ID；目录不允许夹带未声明页面。`status` 为 `proposed`、`confirmed` 或 `superseded`；它只描述知识状态，不能替代 workflow 的人工确认。
-
-新角色自动获得 `knowledge.lookup`，不必改 Skill 或 workflow。它只能读取项目锁定的团队知识、本项目知识及本项目协作记忆。正式工作模式下，具有写权限的角色还可用 `knowledge.remember` 保存待确认协作笔记；聊天、规划、走查和审核保持只读。
-
-检索采用本地关键词与中文双字匹配，不依赖向量服务或额外付费 API。先返回相关短片段，再按页读取；长正文和旧版本均可分页读完。它不是语义搜索：未命中时需要换关键词，或查原始讨论，不能把未命中解释成“从未讨论”。
+团队包作者的声明字段、容量和工具规则见 [Wiki 协议](../reference/wiki-schema.md)。
 
 ## 连续对话与用量
 
@@ -64,23 +38,5 @@
 
 整理本身也消耗 token，计入该轮统计；记录整理前后的上下文大小，不把摘要节省比例当作账单节省比例。Wiki 不会自动把旧对话变小。节省来自按需取资料、复用缓存和避免反复读完整试跑轨迹，实际效果取决于问题和会话长度。
 
-## 本地验证
 
-以下离线检查不需要模型或飞书配置：
-
-```bash
-node --test test/knowledge.test.mjs test/admin-context.test.mjs test/admin-steward.test.mjs
-```
-
-只有选用文枢且希望补充真实 SDK 检查时，才运行下面的步骤；其他团队无需为此安装文枢。先完成标准 setup 的模型配置，再执行：
-
-```bash
-# 尚未安装文枢时下载固定上游版本；不创建额外机器人
-node scripts/team-pack.mjs install newtype
-# 会消耗模型额度；使用文枢隔离副本，不应用新版本
-node scripts/verify-knowledge.mjs --live
-```
-
-真实 SDK 记录写入 `data/admin/knowledge-tests/<时间戳>/evidence.json`，明确标记为 SDK 测试。真实飞书私聊另外检查 `journal.jsonl` 中的 `feishu-private` 入站消息凭据；内部调用不能替代真人测试。
-
-原生整理使用 SDK 的 `/compact` 命令，保持同一会话，未调用 `/clear`。参考：[官方 SDK 命令文档](https://code.claude.com/docs/en/agent-sdk/skills#compact-history-with-compact)。
+开发验证命令与实测记录见[历史记录](../archive/reviews/wiki-knowledge-local.md)，日常无需另开 Wiki 服务。

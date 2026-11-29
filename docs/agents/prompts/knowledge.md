@@ -1,6 +1,6 @@
 # Wiki 知识与连续记忆 · 搭建提示词
 
-接在[启航版](basic.md)、[领航版](projects.md)或[开放团队包](ecosystem.md)之后使用。沿用用户已选择的团队、群模式和运行机器，不必额外安装文枢或创建机器人。
+适用于已经安装的团队；先完成[安装教程](../../getting-started/01-install-and-feishu.md)，再按需维护业务知识。
 
 只复制下面整个代码块，交给 Coding Agent：
 
