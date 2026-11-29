@@ -130,10 +130,11 @@ export async function startPreview({ root = process.cwd(), assetsRoot = root, ho
         const data = JSON.parse(body);
         if (!adminRequestAllowed(data.via, req.headers['x-admin-token'], process.env.ADMIN_WORKBENCH_TOKEN)) return send(res, 403, JSON.stringify({ error: '只有 AI 管理员助手能这样操作' }), false, 'application/json; charset=utf-8');
         if (url.pathname.startsWith('/api/team/')) {
-          if (!flow.projects) throw Error('项目管理尚未启用');
+          const manager = flow.packageProjects || flow.projects;
+          if (!manager) throw Error('项目管理尚未启用');
           if (url.pathname === '/api/team/admin-identity') {
             if (data.via !== 'admin' || data.identity?.role !== 'admin' || data.identity?.openId !== process.env.FEISHU_ADMIN_OPEN_ID) throw Error('管理员身份不匹配');
-            await flow.projects.observe(data.identity, data.name);
+            await manager.observe(data.identity, data.name);
             return send(res, 200, JSON.stringify({ ok: true }), false, 'application/json; charset=utf-8');
           }
 
@@ -164,6 +165,7 @@ export async function startPreview({ root = process.cwd(), assetsRoot = root, ho
           const result = await flow.packages.message({ chatId: data.chatId, role: data.role, text: data.text, senderType: 'user', actor, ...packageActor });
           return send(res, 200, JSON.stringify(result), false, 'application/json; charset=utf-8');
         }
+        if (flow.legacyWritable === false) throw Error('此安装仅运行团队包项目，请从团队工作台创建项目');
         if (url.pathname === '/api/demand' && flow.projects) {
           if (typeof data.text !== 'string' || !data.text.trim() || data.text.length > 4000) throw Error('消息为空或过长');
           const requestId = data.requestId || randomUUID();

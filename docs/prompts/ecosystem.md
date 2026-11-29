@@ -7,7 +7,7 @@
 ```text
 项目：https://github.com/pengcong2020520/feishu-ai-team-starter
 我要做什么：在飞书搭一支适合我业务的 AI 团队，可以选现成团队，也可以定制角色、技能、协作流程和知识。
-怎么做：读取仓库 main 的 AGENTS.md、docs/搭建与交付规范.md 和 docs/prompts/ecosystem.md。先了解我的目标和已有配置，推荐一支团队；选定后按仓库步骤安装、连接并试用。
+怎么做：读取仓库 main 的 AGENTS.md、docs/搭建与交付规范.md 和 docs/prompts/ecosystem.md。先了解我的目标和已有配置，推荐一支团队；全新独立安装先选 `node setup.mjs mode packages`，选定后按仓库步骤安装、连接并试用。
 最终给我：可用的飞书群与工作台、一项真实任务的成果，以及我能继续调整团队的方法。
 限制：只安装我选的团队，复用已有配置；旧项目保持原版本，未实测的能力如实说明。
 ```

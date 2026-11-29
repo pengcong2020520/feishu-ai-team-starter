@@ -103,12 +103,12 @@ export async function runSetup({ root, argv = [], env = process.env, readStdin =
     return finish(0, [`新团队包项目默认采用${rest[0] === 'human' ? '人工确认' : '独立自动审核'}；已有项目保持原方式。运行 node setup.mjs 继续。`]);
   } else if (command === 'mode') {
     const selected = rest[0];
-    if (!Object.hasOwn(teamModeNames, selected)) return finish(1, ['请选择：node setup.mjs mode basic（启航版）或 node setup.mjs mode projects（领航版）']);
+    if (!Object.hasOwn(teamModeNames, selected)) return finish(1, ['请选择：node setup.mjs mode basic（启航版）、projects（领航版）或 packages（开放团队包独立版）']);
     const current = readEnv(envFile);
     if (serviceRunning() && resolveTeamMode({ root, env: current }) !== selected) return finish(1, ['请等正在执行的步骤结束后 npm stop，再选择版本；原数据会保留']);
     resolveTeamMode({ root, env: { TEAM_MODE: selected } });
     updateEnv(envFile, { TEAM_MODE: selected });
-    return finish(0, [`已选择${teamModeNames[selected]}。运行 node setup.mjs 继续；使用已有机器人升级多项目时，再按 docs/prompts/projects.md 补权限和验证发起人身份。`]);
+    return finish(0, [`已选择${teamModeNames[selected]}。运行 node setup.mjs 继续；团队包独立版在服务就绪后安装所需团队包，再运行 node scripts/team-pack.mjs bots <包ID> 创建专属机器人。`]);
   } else if (command === 'upgrade-projects') {
     if (!depsOk()) return finish(1, ['请先运行 node setup.mjs 安装依赖，再运行 node setup.mjs upgrade-projects']);
     const current = readEnv(envFile);
@@ -156,7 +156,7 @@ export async function runSetup({ root, argv = [], env = process.env, readStdin =
     catch (error) { return finish(1, [`没能接着做：${error.message}`]); }
     return finish(0, [`告诉用户：已让${name}接着做 #${p.number} ${p.name}「${stageNames[p.stage] ?? p.stage}」，去飞书群或工作台 ${workbenchOf(fileEnv)} 看进度卡`]);
   } else if (command && !['scan', 'status'].includes(command)) {
-    return finish(1, [`不认识的参数：${command}。可用：node setup.mjs、node setup.mjs mode basic|projects、node setup.mjs upgrade-projects、node setup.mjs scan、node setup.mjs status、node setup.mjs resume <编号>、node setup.mjs model …、node setup.mjs --use-anthropic-env`]);
+    return finish(1, [`不认识的参数：${command}。可用：node setup.mjs、node setup.mjs mode basic|projects|packages、node setup.mjs upgrade-projects、node setup.mjs scan、node setup.mjs status、node setup.mjs resume <编号>、node setup.mjs model …、node setup.mjs --use-anthropic-env`]);
   }
 
   const deployment = readDeployment(root);
@@ -307,6 +307,12 @@ export async function runSetup({ root, argv = [], env = process.env, readStdin =
     if (d.managedService(root)?.platform === 'linux' && !d.lingerStatus()) return finish(0, [
       '团队服务已启动，但开机自启动尚未完成：在服务运行账号下执行 loginctl enable-linger，再运行 node setup.mjs。',
       '如果系统拒绝此操作，请系统管理员为该账号启用 linger。不要把“登录后能跑”当作“开机后无人登录也能跑”。',
+    ]);
+    if (resolveTeamMode({ root, env: fileEnv }) === 'packages') return finish(0, [
+      ...await stuckLines(fileEnv),
+      '开放团队包服务已就绪。只安装需要的团队包：node scripts/team-pack.mjs install <团队包目录或文件>。',
+      '连接专属机器人：node scripts/team-pack.mjs bots <包ID>；扫码完成后从工作台创建项目。',
+      `工作台：${workbenchOf(fileEnv)}；停止服务 npm stop；查看状态 npm run status。`,
     ]);
     return finish(0, [
       ...await stuckLines(fileEnv),
