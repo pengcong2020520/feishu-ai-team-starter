@@ -85,6 +85,8 @@ flowchart LR
 
 准备 Node.js 24+、Git、可创建应用的飞书账号，以及支持工具调用和结构化输出的 Anthropic 兼容模型接口。服务可部署在本地 macOS / Linux 或 Linux 服务器。
 
+团队包群聊的协调路由使用 Pi 轻量内核，直接读本轮项目与最近讨论，返回受校验的角色、意图和原因；普通问答、Wiki 检索和正式交付仍由原 Agent SDK 执行。`MODEL_FAST_NAME` 可单独指定路由模型，留空沿用 `MODEL_NAME`；遇到接口兼容问题可设 `PI_ROUTE_RUNTIME=sdk` 回退。Pi 的自定义模型未配置价格时只统计实际 token，不显示虚构费用。
+
 ### 让 Coding Agent 帮你搭建
 
 只复制下面整个代码块，发给 Codex、Claude Code、Grok 等编程助手：
