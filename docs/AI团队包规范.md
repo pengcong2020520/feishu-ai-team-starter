@@ -115,7 +115,7 @@ node scripts/team-pack.mjs bots newtype-editorial
 
 网络能力由平台 MCP 工具提供。WebFetch 映射为只读公网 HTTPS 的 read_url，返回来源与抓取时间；拒绝内网、保留地址，校验每次重定向并固定 DNS 解析地址。本机代理使用 198.18/15 Fake-IP 时，通过固定公网 DoH 服务核实真实公网地址再连接，不放行该保留网段。WebSearch 有 `BRAVE_SEARCH_API_KEY` 时使用 Brave，未配置时使用免费 Bing RSS；结果只是线索，需核验原文，不能把模型记忆当作实时搜索结果。WebFetch 同时提供 HTML/文本/JSON 的 read_url 与文字型 PDF 的 read_pdf（依赖 Poppler；物理页码）。扫描件 OCR、音视频未接入。Calculate 映射确定性运算，输入口径仍须研究者核对。
 
-模型档位通过可选的 MODEL_STRONG_NAME / MODEL_FAST_NAME 配置，未填写沿用 MODEL_NAME。所有角色使用同一兼容接口，能力和额度以该接口实际支持为准。可选 `AGENT_PROJECT_BUDGET_USD` 按项目设置美元预算，同时必须配置 `MODEL_INPUT_USD_PER_MTOK` 与 `MODEL_OUTPUT_USD_PER_MTOK`（美元/百万 token）；缓存读写价格可另设，未设按输入价估算。平台在调用前检查剩余额度，SDK 单次调用使用剩余额度上限，Pi 路由先估算最坏用量；实际用量持久化到 `data/agent-budget/usage.sqlite`。该数额是模型费估算，不能替代服务商账单；并发调用与供应商漏报用量可能造成少量超额。额度用尽时任务停下等待调整，不跳过工作流。
+模型档位通过可选的 MODEL_STRONG_NAME / MODEL_FAST_NAME 配置，未填写沿用 MODEL_NAME。团队包群路由与普通只读问答走 Pi；问答按角色授权读取项目文件、Wiki，Pi 未完成时回退 SDK；正式交付和 Skill 仍由 SDK 执行。可用 `PI_ROUTE_RUNTIME=sdk`、`PI_CHAT_RUNTIME=sdk` 分别回退。所有角色使用同一兼容接口，能力和额度以该接口实际支持为准。可选 `AGENT_PROJECT_BUDGET_USD` 按项目设置美元预算，同时必须配置 `MODEL_INPUT_USD_PER_MTOK` 与 `MODEL_OUTPUT_USD_PER_MTOK`（美元/百万 token）；缓存读写价格可另设，未设按输入价估算。平台在调用前检查剩余额度，SDK 单次调用使用剩余额度上限，Pi 调用先估算最坏用量；实际用量持久化到 `data/agent-budget/usage.sqlite`。该数额是模型费估算，不能替代服务商账单；并发调用与供应商漏报用量可能造成少量超额。额度用尽时任务停下等待调整，不跳过工作流。
 
 ## 作者验收
 

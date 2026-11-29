@@ -15,6 +15,7 @@ import { wikiInstructions } from '../knowledge/wiki.mjs';
 import { requestUsage } from './usage.mjs';
 import { atomicJson } from '../packages/store.mjs';
 import { runPiRoute } from './pi-route.mjs';
+import { runPiChat } from './pi-chat.mjs';
 import { createProjectBudget } from './budget.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -275,6 +276,10 @@ export function createRunAgent(queryImpl = query) {
 }
 
 const execute = createRunAgent();
+const combinedStats = (first = {}, second = {}) => {
+  const keys = ['turns', 'durationMs', 'inputTokens', 'outputTokens', 'cacheReadInputTokens', 'cacheCreationInputTokens', 'costUsd'];
+  return { ...second, ...Object.fromEntries(keys.map(key => [key, (first[key] || 0) + (second[key] || 0)])) };
+};
 export async function runAgent(args) {
   const queued = new AbortController();
   let queueTimedOut = false;
@@ -292,6 +297,13 @@ export async function runAgent(args) {
     let result;
     if (args.mode === 'route' && process.env.PI_ROUTE_RUNTIME !== 'sdk') {
       result = await runPiRoute({ ...args, budgetUsd: remaining });
+    } else if (args.mode === 'chat' && args.definition && process.env.PI_CHAT_RUNTIME !== 'sdk') {
+      const pi = await runPiChat({ ...args, outputSchema: chatSchema, budgetUsd: remaining, timeoutMs: Math.min(args.timeoutMs || 60000, 30000) });
+      if (pi.ok) result = pi;
+      else {
+        result = await execute({ ...args, budgetUsd: remaining });
+        result.stats = combinedStats(pi.stats, result.stats);
+      }
     } else {
       result = await execute({ ...args, budgetUsd: remaining });
     }

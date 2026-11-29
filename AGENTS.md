@@ -12,7 +12,7 @@
 
 - 团队包由角色提示词、Skill、协作 Skill、`workflow.json`、workspace、交付契约及可选 `knowledge: {format:"wiki/1",pages:[...]}` 组成。包版本不可变；旧项目锁定其创建时的版本。项目数据、协作记忆、管理员个人记忆按项目和身份分区，不自动导出。见 [Wiki 知识层](docs/Wiki知识层.md)。
 - `src/packages/` 是唯一新项目编排入口。验证器只读且可重跑；平台 Hook 成功记录后不重复执行。团队包项目和工作台变化游标存于 SQLite；旧 JSON 只用于一次迁移和备份。避免全盘轮询和每次请求重算包哈希。
-- 共享 Agent SDK 按真实项目路径和角色隔离会话。普通群路由可走 Pi `@earendil-works/pi-ai` / `pi-agent-core`，重型正式任务仍使用 Claude Agent SDK。`MODEL_FAST_NAME` 可选；`PI_ROUTE_RUNTIME=sdk` 可回退。Pi 路由无文件工具，路径沙盒仍由正式任务工具边界执行。模型用量区分主调用与缓存；不要用压缩或截断丢失原始讨论。
+- 共享 Agent SDK 按真实项目路径和角色隔离会话。群路由与普通项目问答使用 Pi `@earendil-works/pi-ai` / `pi-agent-core`；Pi 问答只开放本项目授权目录与 Wiki 的只读工具，失败回退 SDK。重型正式任务仍使用 Claude Agent SDK。`MODEL_FAST_NAME` 可选；`PI_ROUTE_RUNTIME=sdk`、`PI_CHAT_RUNTIME=sdk` 可回退。模型用量区分主调用与缓存；不要用压缩或截断丢失原始讨论。
 - 可选项目费用阈值用 `AGENT_PROJECT_BUDGET_USD` 与模型百万 token 价格设置，SQLite 持久化估算用量。预算用尽返回可重试错误；不得假称这个估算是服务商的精确账单。
 - 角色和管理员的飞书回复使用 `src/presentation.mjs`：先给当前问题的结论，篇幅随任务调整，避免机械三节模板。卡片动作、文档跳转、普通对话须在呈现上可辨。专业 Skill、workflow、文档契约优先；[文档呈现规范](docs/文档与飞书呈现规范.md) 补充飞书发布和图文规则。
 - 群消息和管理员私聊必须保留真实入站身份与顺序。普通讨论不等于审批；工作台也不能凭客户端自称管理员。管理员试跑不应用草稿；应用须有匹配版本的真实通过记录。见 [群聊协调](docs/群聊协调与上下文交接.md)、[团队包标准](docs/AI团队包规范.md)。
