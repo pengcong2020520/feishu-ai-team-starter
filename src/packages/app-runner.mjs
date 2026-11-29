@@ -32,9 +32,10 @@ async function ensureImage() {
 export async function verifyApplication(pack, directory) {
   const app = pack.manifest.application;
   if (!app) throw Error('团队包没有声明应用运行契约');
-  await ensureImage();
   for (const file of [app.entry, app.test, app.migration]) await safeFile(directory, file);
+  await ensureImage();
   const appRoot = app.entry.split('/')[0], appDir = path.resolve(directory, appRoot);
+  const sourceHashBefore = await sourceHash(appDir);
   const temp = await mkdtemp(path.join(path.resolve(directory), '.app-check-'));
   await chmod(temp, 0o777);
   const common = ['run', '--rm', '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '64', '--memory', '512m', '--cpus', '1', '--user', '65534:65534',
@@ -44,7 +45,8 @@ export async function verifyApplication(pack, directory) {
     await mkdir(path.join(directory, 'qa'), { recursive: true });
     migration = await docker([...common, 'node', '--input-type=module', '-e', migrateScript], 60_000);
     if (migration.ok) tests = await docker([...common, 'node', '--test', `/workspace/${app.test}`], 120_000);
-    const report = { status: migration.ok && tests?.ok ? 'pass' : 'revise', source: 'platform-docker', checkedAt: new Date().toISOString(), migration: { ok: migration.ok, output: migration.output }, tests: tests ? { ok: tests.ok, output: tests.output } : { ok: false, output: '迁移失败，测试未运行' } };
+    const sourceHashAfter = await sourceHash(appDir);
+    const report = { status: migration.ok && tests?.ok && sourceHashBefore === sourceHashAfter ? 'pass' : 'revise', source: 'platform-docker', sourceHash: sourceHashAfter, checkedAt: new Date().toISOString(), migration: { ok: migration.ok, output: migration.output }, tests: tests ? { ok: tests.ok, output: tests.output } : { ok: false, output: '迁移失败，测试未运行' } };
     await writeFile(path.join(directory, 'qa/verification.json'), JSON.stringify(report, null, 2) + '\n');
     return report;
   } finally { await rm(temp, { recursive: true, force: true }); }
@@ -79,13 +81,13 @@ async function waitHealthy(url, healthPath) {
   return false;
 }
 
-export async function deployApplication(pack, directory) {
+export async function deployApplication(pack, directory, { verification } = {}) {
   const app = pack.manifest.application;
   if (!app) throw Error('团队包没有声明应用运行契约');
   const appRoot = app.entry.split('/')[0], source = path.resolve(directory, appRoot);
   const before = await sourceHash(source);
-  const test = await verifyApplication(pack, directory);
-  if (test.status !== 'pass') throw Error('应用迁移或自动测试未通过，不能发布');
+  const test = verification || await verifyApplication(pack, directory);
+  if (test.status !== 'pass' || test.source !== 'platform-docker' || test.sourceHash !== before) throw Error('应用源码与已通过的迁移和测试回执不一致，请重新验证');
   const hash = await sourceHash(source);
   if (hash !== before) throw Error('测试期间应用源码发生变化，请重新测试');
   const base = path.resolve(directory, '.app-releases');
