@@ -22,14 +22,14 @@ const labels = {
 export function trialCard(r, base) {
   const value = { draftId: r.draftId, runId: r.id, expectedHash: r.hash };
   return teamCard({
-    title: `AI 管理员助手 · ${labels[r.status] || r.status}`,
+    title: `AI 管理员助手 · ${r.releasePending ? '发布前技术检查完成' : labels[r.status] || r.status}`,
     color: "orange",
     text: [
       r.demand.slice(0, 160),
       `完成 ${r.history?.length || 0} 项任务；${r.calls?.length || 0} 次模型调用。`,
       r.error ||
         (r.status === "passed"
-          ? "请阅读最终成果，由你决定是否验收并应用这个版本。"
+          ? r.releasePending ? "已停在发布关口，未模拟真人批准、未部署应用。请检查已有成果后决定是否应用团队版本。" : "请阅读最终成果，由你决定是否验收并应用这个版本。"
           : "本次尚未通过。可查看过程，再调整草稿或继续失败节点。"),
       "独立调试项目，确认关口为测试模拟，原项目未改变。",
       `试跑编号：${r.id}`,

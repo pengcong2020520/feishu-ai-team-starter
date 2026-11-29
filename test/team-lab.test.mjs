@@ -4,7 +4,8 @@ import { mkdtemp, rm, readFile, writeFile, mkdir, symlink } from 'node:fs/promis
 import path from 'node:path';
 import os from 'node:os';
 import { createTeamLab } from '../src/admin/team-lab.mjs';
-import { runTeamTrial } from '../src/admin/team-trial-worker.mjs';
+import { runTeamTrial, assertTrialGate, cleanupTrialContainers } from '../src/admin/team-trial-worker.mjs';
+import { createHash } from 'node:crypto';
 import { installPackage, lockedPackage, listPackages, atomicJson } from '../src/packages/store.mjs';
 import { stewardPermission } from '../src/admin/steward.mjs';
 import { teamLabTools } from '../src/admin/team-lab-tools.mjs';
@@ -27,6 +28,30 @@ const fake=async args=>{
   await mkdir(path.dirname(file),{recursive:true});await writeFile(file,'# 一周产品观察\n\n这是完整的简报正文，明确面向独立开发者，描述使用场景、变化和下一步行动。');
   return {ok:true,text:'完成简报',sessionId:'test-session',stats:{turns:1}};
 };
+
+test('试跑遇到 release 关口必须停下，其他确认关口仍可模拟', () => {
+  assert.equal(assertTrialGate({ type: 'gate', release: false }), false);
+  assert.equal(assertTrialGate({ type: 'gate', release: true }), true);
+  const card = trialCard({ status: 'passed', releasePending: true, demand: '做完整应用', history: [], calls: [], id: 'run', draftId: 'draft', hash: 'hash', mode: 'real-sdk' }, 'http://127.0.0.1:4870');
+  assert.match(JSON.stringify(card), /未部署应用/);
+});
+
+test('试跑收尾只删除当前项目的容器，不影响其他应用', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'trial-containers-'));
+  const projectDir = path.join(root, 'workspace', 'p');
+  const prefix = `feishu-app-${createHash('sha256').update(path.resolve(projectDir)).digest('hex').slice(0, 10)}-`;
+  const own = prefix + 'abcdef123456', other = 'feishu-app-1234567890-abcdef123456';
+  const calls = [];
+  try {
+    await mkdir(path.join(projectDir, '.app-releases'), { recursive: true });
+    const removed = await cleanupTrialContainers(projectDir, async args => {
+      calls.push(args);
+      return { ok: true, output: args[0] === 'ps' ? `${other}\n${own}\n${prefix}bad\n` : '' };
+    });
+    assert.deepEqual(removed, [own]);
+    assert.deepEqual(calls.at(-1), ['rm', '-f', own]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
 
 test('团队草稿复制后修改 Agent、Skill、workflow、workspace，原包与项目锁不变',()=>fixture(async({root,lock,lab})=>{
   const original=await lockedPackage(root,lock),d=await open(lab,lock);
