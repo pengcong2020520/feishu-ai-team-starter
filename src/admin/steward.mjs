@@ -158,7 +158,7 @@ export function createSteward({ root, tools = [], queryImpl = query, createServe
       // Resume the same conversation; bootstrap visible history only when no session exists.
       try {
         for (const name of ['MODEL_BASE_URL', 'MODEL_API_KEY', 'MODEL_NAME']) if (!process.env[name]) throw new Error(`缺少配置：${name}`);
-        if (queryImpl === query) release = await acquireCapacity({ root, role: 'admin', signal: abortController.signal, onQueued: waiting => { if (waiting) onProgress?.({ tool: '等待执行名额', input: {} }); } });
+        if (queryImpl === query) release = await acquireCapacity({ root, lane: 'admin', role: 'admin', signal: abortController.signal, onQueued: waiting => { if (waiting) onProgress?.({ tool: '等待管理员执行名额', input: {} }); } });
         abortController.signal.throwIfAborted();
         timer = setTimeout(() => { timedOut = true; abortController.abort(); }, timeoutMs);
         const configDir = path.join(root, '.claude-agent-config', ...(sessionScope?['admin-scopes',sessionScope]:[]));

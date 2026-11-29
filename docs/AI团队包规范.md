@@ -117,6 +117,8 @@ node scripts/team-pack.mjs bots newtype-editorial
 
 模型档位通过可选的 MODEL_STRONG_NAME / MODEL_FAST_NAME 配置，未填写沿用 MODEL_NAME。团队包群路由与普通只读问答走 Pi；问答按角色授权读取项目文件、Wiki，Pi 未完成时回退 SDK；正式交付和 Skill 仍由 SDK 执行。可用 `PI_ROUTE_RUNTIME=sdk`、`PI_CHAT_RUNTIME=sdk` 分别回退。所有角色使用同一兼容接口，能力和额度以该接口实际支持为准。可选 `AGENT_PROJECT_BUDGET_USD` 按项目设置美元预算，同时必须配置 `MODEL_INPUT_USD_PER_MTOK` 与 `MODEL_OUTPUT_USD_PER_MTOK`（美元/百万 token）；缓存读写价格可另设，未设按输入价估算。平台在调用前检查剩余额度，SDK 单次调用使用剩余额度上限，Pi 调用先估算最坏用量；实际用量持久化到 `data/agent-budget/usage.sqlite`。该数额是模型费估算，不能替代服务商账单；并发调用与供应商漏报用量可能造成少量超额。额度用尽时任务停下等待调整，不跳过工作流。
 
+并发名额按任务类型分区：正式任务默认 3 (`AGENT_CONCURRENCY`)，Pi 路由和普通项目问答默认 16 (`FAST_CONCURRENCY`)，管理员专属 1。三条队列各自跨进程协调；轻量任务不占正式任务名额。Pi 问答失败转 SDK 时释放快车道，再排正式任务名额。
+
 ## 作者验收
 
 使用 [team-packager Skill](../skills/team-packager/SKILL.md) 保留原规则映射、声明导出范围、校验、导出并重新导入。验收报告分开记录结构检查、替身编排、真实 SDK、真实飞书；任何一层都不替代其他层。安装成功不能声称机器人已扫码、多人权限已在真人账号上验证或研究结论已核实。
