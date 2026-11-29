@@ -14,6 +14,24 @@ export function assertTrialGate(node) {
   return node.release === true;
 }
 
+export function pendingReleaseArtifacts(workflow, gateId) {
+  const nodes = new Map(workflow.nodes.map(node => [node.id, node]));
+  const gate = nodes.get(gateId);
+  if (!gate || !assertTrialGate(gate)) return new Set();
+  const pending = new Set(), visited = new Set(), queue = [gate.next];
+  while (queue.length) {
+    const id = queue.shift();
+    if (!id || visited.has(id)) continue;
+    visited.add(id);
+    const node = nodes.get(id);
+    if (!node) continue;
+    for (const output of node.outputs || []) pending.add(output);
+    // A reject edge is a revision path, not work approved for release.
+    queue.push(node.next, node.questions, ...Object.values(node.route?.cases || {}));
+  }
+  return pending;
+}
+
 export async function cleanupTrialContainers(projectDir, dockerImpl = docker) {
   if (!await access(path.join(projectDir, '.app-releases')).then(() => true, () => false)) return [];
   const prefix = `feishu-app-${createHash('sha256').update(path.resolve(projectDir)).digest('hex').slice(0, 10)}-`;
@@ -84,7 +102,7 @@ export async function runTeamTrial(root,id,{agent=runAgent,timeoutMs=60*60000}={
     if(pack&&p){
       r.artifacts=[];
       for(const a of pack.manifest.artifacts){try{const actual=await readArtifact(pack,path.join(dir,'workspace',p.id),a.id);r.artifacts.push({id:a.id,name:a.name,path:a.path,format:a.format,bytes:Buffer.byteLength(actual.text),final:finalArtifactIds(pack).includes(a.id)});}catch(e){if(e.code!=='ENOENT')(r.artifactErrors||=[]).push({id:a.id,error:scrub(e.message)});}}
-      const releaseOutputs=new Set(pack.workflow.nodes.filter(n=>n.type==='deploy').flatMap(n=>n.outputs||[]));
+      const releaseOutputs=r.releasePending?pendingReleaseArtifacts(pack.workflow,p.stage):new Set();
       const expected=new Set([...finalArtifactIds(pack),...(pack.manifest.examples.find(e=>e.demand===r.demand)?.expectedArtifacts||[])]);
       if(r.releasePending)for(const id of releaseOutputs)expected.delete(id);
       if(r.status==='passed'&&([...(r.artifactErrors||[])].length||[...expected].some(id=>!r.artifacts.some(a=>a.id===id)))){r.status='failed';r.error='试跑交付物缺失或无法读取';}

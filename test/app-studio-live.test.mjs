@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, cp, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
 import { installPackage } from '../src/packages/store.mjs';
 import { createPackageEngine } from '../src/packages/engine.mjs';
 import { createRecorder } from '../src/workbench/recorder.mjs';
 import { applicationView, containerUser, deployApplication, docker, verifyApplication } from '../src/packages/app-runner.mjs';
 import { loadPackage } from '../src/packages/store.mjs';
+import { createTeamLab } from '../src/admin/team-lab.mjs';
+import { runTeamTrial } from '../src/admin/team-trial-worker.mjs';
 
 const live = process.env.RUN_APP_LIVE === '1';
 const put = async (root, file, value) => { const dest = path.join(root, file); await mkdir(path.dirname(dest), { recursive: true }); await writeFile(dest, value); };
@@ -15,6 +18,62 @@ test('容器固定映射非 root 本机用户，拒绝无效 UID', () => {
   assert.equal(containerUser(501, 20), '501:20');
   assert.throws(() => containerUser(0, 0), /非 root/);
   assert.throws(() => containerUser(-1, -1), /UID/);
+});
+
+test('应用状态短时复用 Docker 检查，版本变化立即重新检查', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'app-view-cache-'));
+  let time = 1000, checks = 0, running = true;
+  const inspect = async () => { checks++; return running; };
+  const view = () => applicationView(directory, { inspect, now: () => time });
+  try {
+    await mkdir(path.join(directory, '.app-releases'));
+    const current = { status: 'pass', container: 'first', url: 'http://127.0.0.1:12345', checkedAt: 'first' };
+    await writeFile(path.join(directory, '.app-releases/current.json'), JSON.stringify(current));
+    assert.equal((await view()).status, 'running');
+    running = false;
+    assert.equal((await view()).status, 'running');
+    assert.equal(checks, 1);
+    time += 7001;
+    assert.equal((await view()).status, 'stopped');
+    assert.equal(checks, 2);
+    current.container = 'second'; current.checkedAt = 'second'; running = true;
+    await writeFile(path.join(directory, '.app-releases/current.json'), JSON.stringify(current));
+    assert.equal((await view()).status, 'running');
+    assert.equal(checks, 3);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('筑域 Team Lab 试跑在发布关口通过，部署回执留待真人发布', { skip: !live, timeout: 300_000 }, async () => {
+  const root = await mkdtemp(path.join(process.cwd(), 'data/app-trial-live-'));
+  try {
+    const lock = await installPackage('team-packages/app-studio', root);
+    const lab = createTeamLab({ root, launch: async () => {} });
+    const draft = await lab.open({ source: lock, targetId: 'trial-app', name: '试跑应用' });
+    const demand = (await loadPackage('team-packages/app-studio')).manifest.examples[0].demand;
+    const started = await lab.trial({ draftId: draft.id, expectedHash: draft.hash, demand });
+    const agent = async args => {
+      for (const skill of args.definition.skills) args.onProgress?.({ tool: 'Skill', file: skill, status: 'succeeded' });
+      const dir = args.projectDir;
+      if (args.role === 'product') await put(dir, 'spec/spec.md', '# 读书会报名规格\n用户填写姓名并提交，系统持久保存报名。上限 10 人。');
+      if (args.role === 'designer') await put(dir, 'design/interaction.md', '# 报名交互\n输入姓名并提交，显示报名结果。');
+      if (args.role === 'architect') {
+        if (args.prompt.includes('review/review.json')) await put(dir, 'review/review.json', JSON.stringify({ status: 'pass', summary: '架构与实现一致' }));
+        else if (args.prompt.includes('architecture/tasks.md')) await put(dir, 'architecture/tasks.md', '# 任务\n实现数据库、接口、表单和测试。');
+        else await put(dir, 'architecture/plan.md', '# 架构\nNode HTTP 服务和 SQLite 数据库。');
+      }
+      if (args.role === 'developer') await cp('examples/app-studio-demo/app', path.join(dir, 'app'), { recursive: true, force: true });
+      return { ok: true, text: '完成', sessionId: args.role + '-trial', stats: { turns: 1 } };
+    };
+    const result = await runTeamTrial(root, started.runId, { agent });
+    assert.equal(result.stage, 'confirm-deploy');
+    assert.equal(result.status, 'passed', result.error);
+    assert.equal(result.releasePending, true);
+    assert.ok(result.artifacts.some(a => a.id === 'verification'));
+    assert.ok(!result.artifacts.some(a => a.id === 'deployment'));
+    const verification = JSON.parse(await readFile(path.join(root, 'data/admin/team-lab/runs', started.runId, 'workspace', result.projectId, 'qa/verification.json'), 'utf8'));
+    assert.equal(verification.source, 'platform-docker');
+    assert.equal(verification.status, 'pass');
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test('五角色完整应用流程、HTTP、持久化与故障回滚', { skip: !live, timeout: 300_000 }, async () => {

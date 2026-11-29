@@ -51,10 +51,7 @@ const automaticReviewPolicy =
   "本项目创建者已选择平台自动审核模式：工作流的非问答确认关口由独立自动审核执行，审核通过后由平台写入 source=auto-review 的正式关口记录。这是已获授权的执行模式，不是跳过关口。包内一般的“等待用户/真人确认”措辞在这些关口按本模式执行；专业内容要求、问答补充、文件契约及对外发布授权不变。不能仅因缺少人工点击而拒绝合格交付，也不能假称真人已阅读。只有实际内容/依据不足才拒绝。";
 const copy = (value) => structuredClone(value);
 const plain = (text) => plainText(text).slice(0, 2400);
-const isFinalDocument = (pack, d) =>
-  !!pack.manifest.artifacts
-    .find((a) => a.id === d.artifactId)
-    ?.path.startsWith("report/");
+export const isFinalDocument = (pack, d) => finalArtifactIds(pack).includes(d.artifactId);
 const documentLabel = artifactLabel;
 export function teamCard({
   title,

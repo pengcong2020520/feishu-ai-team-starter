@@ -97,6 +97,7 @@ export async function deployApplication(pack, directory, { verification } = {}) 
   const hash = before;
   const base = path.resolve(directory, '.app-releases');
   const currentFile = path.join(base, 'current.json');
+  applicationViews.delete(path.resolve(directory));
   let previous = null; try { previous = JSON.parse(await readFile(currentFile, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   if (previous?.hash === hash && await containerStatus(previous.container)) {
     previous.url = `http://127.0.0.1:${await containerPort(previous.container, app.port)}`;
@@ -155,10 +156,24 @@ export async function deployApplication(pack, directory, { verification } = {}) 
   }
 }
 
-export async function applicationView(directory) {
+const applicationViews = new Map();
+const applicationViewTtlMs = 7_000;
+
+export async function applicationView(directory, { inspect = containerStatus, now = Date.now } = {}) {
   try {
     const current = JSON.parse(await readFile(path.join(directory, '.app-releases/current.json'), 'utf8'));
-    if (current.status !== 'pass' || !/^http:\/\/127\.0\.0\.1:\d+$/.test(current.url || '')) return null;
-    return { url: current.url, checkedAt: current.checkedAt, status: await containerStatus(current.container) ? 'running' : 'stopped' };
+    const key = path.resolve(directory);
+    if (current.status !== 'pass' || !/^http:\/\/127\.0\.0\.1:\d+$/.test(current.url || '')) {
+      applicationViews.delete(key);
+      return null;
+    }
+    const stamp = [current.container, current.url, current.checkedAt].join('\0');
+    const cached = applicationViews.get(key);
+    if (cached?.stamp === stamp && cached.expires > now()) return { ...await cached.value };
+    const value = Promise.resolve().then(async () => ({ url: current.url, checkedAt: current.checkedAt, status: await inspect(current.container) ? 'running' : 'stopped' }));
+    applicationViews.set(key, { stamp, expires: now() + applicationViewTtlMs, value });
+    if (applicationViews.size > 128) applicationViews.delete(applicationViews.keys().next().value);
+    try { return { ...await value }; }
+    catch (error) { if (applicationViews.get(key)?.value === value) applicationViews.delete(key); throw error; }
   } catch (error) { if (error.code === 'ENOENT') return null; return null; }
 }

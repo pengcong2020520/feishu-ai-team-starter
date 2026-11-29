@@ -7,7 +7,7 @@ import os from 'node:os';
 import { loadPackage, installPackage, exportPackage, lockedPackage, latestPackages } from '../src/packages/store.mjs';
 import { createProjectState } from '../src/packages/project-state.mjs';
 import { validateDefinition, validatePlan } from '../src/packages/schema.mjs';
-import { createPackageEngine } from '../src/packages/engine.mjs';
+import { createPackageEngine, isFinalDocument } from '../src/packages/engine.mjs';
 import { createRecorder } from '../src/workbench/recorder.mjs';
 import { createProjectManager } from '../src/projects/manager.mjs';
 import { createRunAgent } from '../src/agents/run.mjs';
@@ -23,6 +23,11 @@ import { createDirectory } from '../src/projects/directory.mjs';
 
 const stats = { turns: 1, durationMs: 1, inputTokens: 1, outputTokens: 1 };
 const fixture = async fn => { const root = await mkdtemp(path.join(os.tmpdir(), 'team-package-test-')); try { return await fn(root); } finally { await rm(root, { recursive: true, force: true }); } };
+test('最终飞书文档按声明的交付物识别，不依赖 report 目录', async () => {
+  const pack = await loadPackage('team-packages/web-studio');
+  assert.equal(isFinalDocument(pack, { artifactId: 'site' }), true);
+  assert.equal(isFinalDocument(pack, { artifactId: 'prd' }), false);
+});
 const put = async (dir, file, value) => { await mkdir(path.dirname(path.join(dir, file)), { recursive: true }); await writeFile(path.join(dir, file), typeof value === 'string' ? value : JSON.stringify(value)); };
 const fake = async args => {
   if(args.outputSchema?.properties?.artifacts) return fakeDelivery(args);

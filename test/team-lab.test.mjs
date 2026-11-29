@@ -4,9 +4,9 @@ import { mkdtemp, rm, readFile, writeFile, mkdir, symlink } from 'node:fs/promis
 import path from 'node:path';
 import os from 'node:os';
 import { createTeamLab } from '../src/admin/team-lab.mjs';
-import { runTeamTrial, assertTrialGate, cleanupTrialContainers } from '../src/admin/team-trial-worker.mjs';
+import { runTeamTrial, assertTrialGate, cleanupTrialContainers, pendingReleaseArtifacts } from '../src/admin/team-trial-worker.mjs';
 import { createHash } from 'node:crypto';
-import { installPackage, lockedPackage, listPackages, atomicJson } from '../src/packages/store.mjs';
+import { installPackage, lockedPackage, listPackages, atomicJson, loadPackage } from '../src/packages/store.mjs';
 import { stewardPermission } from '../src/admin/steward.mjs';
 import { teamLabTools } from '../src/admin/team-lab-tools.mjs';
 import { teamLabHttp, trialCard } from '../src/admin/team-lab-page.mjs';
@@ -34,6 +34,17 @@ test('试跑遇到 release 关口必须停下，其他确认关口仍可模拟',
   assert.equal(assertTrialGate({ type: 'gate', release: true }), true);
   const card = trialCard({ status: 'passed', releasePending: true, demand: '做完整应用', history: [], calls: [], id: 'run', draftId: 'draft', hash: 'hash', mode: 'real-sdk' }, 'http://127.0.0.1:4870');
   assert.match(JSON.stringify(card), /未部署应用/);
+});
+
+test('筑域发布前试跑只要求关口之前的产物', async () => {
+  const pack = await loadPackage('team-packages/app-studio');
+  const pending = pendingReleaseArtifacts(pack.workflow, 'confirm-deploy');
+  assert.deepEqual([...pending], ['deployment']);
+  const expected = new Set([...pack.workflow.nodes.flatMap(n => n.outputs || []), ...pack.manifest.examples[0].expectedArtifacts]);
+  for (const id of pending) expected.delete(id);
+  assert.ok(expected.has('verification'));
+  assert.ok(!expected.has('deployment'));
+  assert.deepEqual([...pendingReleaseArtifacts(pack.workflow, 'accept')], []);
 });
 
 test('试跑收尾只删除当前项目的容器，不影响其他应用', async () => {
