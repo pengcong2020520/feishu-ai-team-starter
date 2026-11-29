@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { piRouteModel } from '../src/agents/pi-route.mjs';
+import { piRouteModel, piGatewayConfig } from '../src/agents/pi-route.mjs';
 import { parsePiReview, runPiReview, runPiReadOnly } from '../src/agents/pi-review.mjs';
 import { runAgent } from '../src/agents/run.mjs';
 import { acquireCapacity } from '../src/agents/capacity.mjs';
@@ -16,6 +16,16 @@ test('Pi model supports explicit OpenAI-compatible protocol without SDK configur
     assert.equal(model.baseUrl, common.MODEL_PI_BASE_URL);
   }
   assert.throws(() => piRouteModel({ ...common, MODEL_PI_API: 'wrong' }), /MODEL_PI_API/);
+});
+
+test('a different Pi gateway cannot inherit the main gateway key or stored credentials', async () => {
+  const main = { MODEL_BASE_URL: 'https://main.example/v1', MODEL_API_KEY: 'main-secret', MODEL_FAST_NAME: 'quick' };
+  assert.throws(() => piGatewayConfig({ ...main, MODEL_PI_BASE_URL: 'https://other.example/v1' }), /MODEL_PI_API_KEY/);
+  assert.throws(() => piGatewayConfig({ ...main, MODEL_PI_BASE_URL: 'https://main.example/v2' }), /MODEL_PI_API_KEY/);
+  assert.equal(piGatewayConfig({ ...main, MODEL_PI_BASE_URL: 'https://main.example/v1/' }).apiKey, 'main-secret');
+  const { models } = piRouteModel({ ...main, MODEL_PI_BASE_URL: 'https://other.example/v1', MODEL_PI_API_KEY: 'pi-secret' });
+  const resolved = await models.getProvider('team-gateway').auth.apiKey.resolve({ credential: { key: 'stored-wrong-secret' }, signal: new AbortController().signal });
+  assert.equal(resolved.auth.apiKey, 'pi-secret');
 });
 
 test('Pi review requires real project reads and returns structured evidence', async () => {

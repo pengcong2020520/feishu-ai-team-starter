@@ -46,7 +46,7 @@ test('Pi 路由不等待被占满的重型名额', async () => {
     process.env.MODEL_API_KEY = '';
     const result = await runAgent({ root, runtimeRoot: root, projectDir, role: 'product', mode: 'route', prompt: '只路由', outputSchema: { properties: { kind: { enum: ['reply'] } } }, queueTimeoutMs: 25, timeoutMs: 50 });
     assert.notEqual(result.queueTimedOut, true);
-    assert.match(result.error, /缺少 Pi 路由模型配置/);
+    assert.match(result.error, /缺少 Pi 模型接口地址|缺少 Pi 模型密钥/);
   } finally {
     if (oldKey === undefined) delete process.env.MODEL_API_KEY; else process.env.MODEL_API_KEY = oldKey;
     for (const release of leases) await release();

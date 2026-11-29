@@ -1,5 +1,5 @@
 import { Agent } from '@earendil-works/pi-agent-core';
-import { createModels, createProvider, envApiKeyAuth } from '@earendil-works/pi-ai';
+import { createModels, createProvider } from '@earendil-works/pi-ai';
 import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy';
@@ -7,6 +7,22 @@ import { randomUUID } from 'node:crypto';
 import { budgetRates } from './budget.mjs';
 
 const MAX_PROMPT_CHARS = 24000;
+
+const normalizedUrl = value => {
+  try { return new URL(value).href.replace(/\/$/, ''); }
+  catch { throw Error('模型接口地址无效'); }
+};
+
+export function piGatewayConfig(env = process.env) {
+  const baseUrl = env.MODEL_PI_BASE_URL || env.MODEL_BASE_URL;
+  if (!baseUrl) throw Error('缺少 Pi 模型接口地址');
+  normalizedUrl(baseUrl);
+  const separateGateway = Boolean(env.MODEL_PI_BASE_URL) && (!env.MODEL_BASE_URL || normalizedUrl(env.MODEL_PI_BASE_URL) !== normalizedUrl(env.MODEL_BASE_URL));
+  if (separateGateway && !env.MODEL_PI_API_KEY) throw Error('Pi 使用不同模型接口时必须配置 MODEL_PI_API_KEY');
+  const apiKey = env.MODEL_PI_API_KEY || env.MODEL_API_KEY;
+  if (!apiKey) throw Error('缺少 Pi 模型密钥');
+  return { baseUrl, apiKey };
+}
 
 export function parseRoute(text, schema) {
   if (typeof text !== 'string' || text.length > 4000) throw Error('路由结果长度异常');
@@ -19,11 +35,11 @@ export function parseRoute(text, schema) {
 }
 
 export function piRouteModel(env = process.env) {
-  const baseUrl = env.MODEL_PI_BASE_URL || env.MODEL_BASE_URL, id = env.MODEL_FAST_NAME || env.MODEL_NAME;
+  const { baseUrl, apiKey } = piGatewayConfig(env), id = env.MODEL_FAST_NAME || env.MODEL_NAME;
   const api = env.MODEL_PI_API || 'anthropic-messages';
   const implementations = { 'anthropic-messages': anthropicMessagesApi, 'openai-completions': openAICompletionsApi, 'openai-responses': openAIResponsesApi };
   if (!implementations[api]) throw Error('MODEL_PI_API 只支持 anthropic-messages、openai-completions、openai-responses');
-  if (!baseUrl || !(env.MODEL_PI_API_KEY || env.MODEL_API_KEY) || !id) throw Error('缺少 Pi 路由模型配置');
+  if (!id) throw Error('缺少 Pi 路由模型名称');
   const rates = budgetRates(env);
   const model = {
     id, name: id, api, provider: 'team-gateway', baseUrl,
@@ -34,7 +50,11 @@ export function piRouteModel(env = process.env) {
   const models = createModels();
   models.setProvider(createProvider({
     id: 'team-gateway', name: 'Team gateway', baseUrl,
-    auth: { apiKey: envApiKeyAuth('Team gateway key', ['MODEL_PI_API_KEY', 'MODEL_API_KEY']) },
+    // Do not consult stored provider credentials or fall back to another gateway's key.
+    auth: { apiKey: { name: 'Team gateway key', resolve: async ({ signal } = {}) => {
+      signal?.throwIfAborted();
+      return { auth: { apiKey }, source: 'explicit Pi gateway configuration' };
+    } } },
     models: [model], api: implementations[api](),
   }));
   return { models, model };
