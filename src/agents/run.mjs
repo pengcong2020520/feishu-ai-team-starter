@@ -287,20 +287,29 @@ export async function runAgent(args) {
   let release, budget;
   if (args.control) { args.control.stop = async () => queued.abort(); args.control.steer = () => false; }
   try {
-    release = await acquireCapacity({ root: args.runtimeRoot || root, role: args.role, project: path.basename(args.projectDir), signal: queued.signal, onQueued: args.onQueued });
+    if (existsSync(path.join(args.runtimeRoot || root, '.env'))) process.loadEnvFile(path.join(args.runtimeRoot || root, '.env'));
+    const piRoute = args.mode === 'route' && process.env.PI_ROUTE_RUNTIME !== 'sdk';
+    const piChat = args.mode === 'chat' && args.definition && process.env.PI_CHAT_RUNTIME !== 'sdk';
+    const capacityArgs = { root: args.runtimeRoot || root, role: args.role, project: path.basename(args.projectDir), signal: queued.signal, onQueued: args.onQueued };
+    release = await acquireCapacity({ ...capacityArgs, lane: piRoute || piChat ? 'fast' : 'work' });
     clearTimeout(queueTimer);
     queued.signal.throwIfAborted();
-    if (existsSync(path.join(args.runtimeRoot || root, '.env'))) process.loadEnvFile(path.join(args.runtimeRoot || root, '.env'));
     budget = createProjectBudget(args.runtimeRoot || root);
     const remaining = budget?.remaining(args.projectDir);
     if (budget && remaining <= 0) throw Error('本项目模型预算已用完，请调整预算后重试');
     let result;
-    if (args.mode === 'route' && process.env.PI_ROUTE_RUNTIME !== 'sdk') {
+    if (piRoute) {
       result = await runPiRoute({ ...args, budgetUsd: remaining });
-    } else if (args.mode === 'chat' && args.definition && process.env.PI_CHAT_RUNTIME !== 'sdk') {
+    } else if (piChat) {
       const pi = await runPiChat({ ...args, outputSchema: chatSchema, budgetUsd: remaining, timeoutMs: Math.min(args.timeoutMs || 60000, 30000) });
       if (pi.ok) result = pi;
       else {
+        await release();
+        release = null;
+        const fallbackTimer = setTimeout(() => { queueTimedOut = true; queued.abort(); }, args.queueTimeoutMs ?? 300000);
+        try {
+          release = await acquireCapacity({ ...capacityArgs, lane: 'work' });
+        } finally { clearTimeout(fallbackTimer); }
         result = await execute({ ...args, budgetUsd: remaining });
         result.stats = combinedStats(pi.stats, result.stats);
       }

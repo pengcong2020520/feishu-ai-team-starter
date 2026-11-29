@@ -21,9 +21,20 @@ async function reap(dir, expectedId) {
     await rm(dir, { recursive: true, force: true });
   } finally { await rm(marker, { recursive: true, force: true }); }
 }
-export function concurrencyLimit() {
-  const value = Number(process.env.AGENT_CONCURRENCY || 3);
-  if (!Number.isInteger(value) || value < 1 || value > 32) throw Error('AGENT_CONCURRENCY 必须是 1–32 的整数');
+const lanes = new Set(['work', 'fast', 'admin']);
+const laneBase = (root, lane) => {
+  if (!lanes.has(lane)) throw Error('未知执行通道');
+  const base = path.join(root, 'data/agent-capacity');
+  // Preserve existing heavy leases across an in-place upgrade.
+  return lane === 'work' ? base : path.join(base, lane);
+};
+export function concurrencyLimit(lane = 'work') {
+  if (!lanes.has(lane)) throw Error('未知执行通道');
+  if (lane === 'admin') return 1;
+  const name = lane === 'fast' ? 'FAST_CONCURRENCY' : 'AGENT_CONCURRENCY';
+  const max = lane === 'fast' ? 64 : 32;
+  const value = Number(process.env[name] || (lane === 'fast' ? 16 : 3));
+  if (!Number.isInteger(value) || value < 1 || value > max) throw Error(`${name} 必须是 1–${max} 的整数`);
   return value;
 }
 async function records(directory) {
@@ -42,16 +53,16 @@ async function records(directory) {
   }
   return result;
 }
-export async function capacityStatus(root, limit = concurrencyLimit()) {
-  const base = path.join(root, 'data/agent-capacity');
+export async function capacityStatus(root, limit = concurrencyLimit(), lane = 'work') {
+  const base = laneBase(root, lane);
   const [active, queued] = await Promise.all([records(path.join(base, 'active')), records(path.join(base, 'queued'))]);
   return { active: active.length, queued: queued.length, limit };
 }
-// 管理服务与团队服务共享文件锁，管理员模型调用也占用同一个总额度。
-export async function acquireCapacity({ root, limit = concurrencyLimit(), role, project, signal, onQueued, intervalMs = 200 }) {
-  const base = path.join(root, 'data/agent-capacity'), active = path.join(base, 'active'), queued = path.join(base, 'queued');
+// File leases remain cross-process; each lane has its own queue and capacity.
+export async function acquireCapacity({ root, lane = 'work', limit = concurrencyLimit(lane), role, project, signal, onQueued, intervalMs = 200 }) {
+  const base = laneBase(root, lane), active = path.join(base, 'active'), queued = path.join(base, 'queued');
   await Promise.all([mkdir(active, { recursive: true }), mkdir(queued, { recursive: true })]);
-  const lease = { id: randomUUID(), pid: process.pid, at: Date.now(), role, project };
+  const lease = { id: randomUUID(), pid: process.pid, at: Date.now(), lane, role, project };
   const waiting = path.join(queued, lease.id);
   await mkdir(waiting); await writeFile(path.join(waiting, 'lease.json'), JSON.stringify(lease));
   let notified = false;

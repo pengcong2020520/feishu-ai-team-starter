@@ -89,6 +89,8 @@ flowchart LR
 
 团队包的群消息路由和普通问答使用 Pi 轻量内核。问答可按角色权限只读本项目文件与 Wiki，最近讨论由平台直接提供；Pi 失败时回退 Agent SDK。正式交付、架构复核和需要 Skill 的任务继续使用 Agent SDK。`MODEL_FAST_NAME` 可单独指定路由模型，留空沿用 `MODEL_NAME`；遇到接口兼容问题可设 `PI_ROUTE_RUNTIME=sdk` 或 `PI_CHAT_RUNTIME=sdk`。Pi 的自定义模型未配置价格时只统计实际 token，不显示虚构费用。
 
+执行通道彼此独立：正式任务默认 3 并发，Pi 路由与问答默认 16 并发，管理员保留 1 个专用名额。可用 `AGENT_CONCURRENCY` 和 `FAST_CONCURRENCY` 分别调整前两者；Pi 回退 SDK 时先释放快车道名额。
+
 需要控制用量时，可在 `.env` 设置 `AGENT_PROJECT_BUDGET_USD` 及模型输入、输出的百万 token 价格；服务按项目记录费用估算，超出后暂停新调用。配置字段和计费局限见[团队包规范](docs/AI团队包规范.md)。
 
 ### 让 Coding Agent 帮你搭建
