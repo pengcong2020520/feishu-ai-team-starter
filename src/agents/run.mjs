@@ -315,10 +315,12 @@ export async function runAgent(args) {
       const piCost = budget?.record(args.projectDir, pi.stats || {}) || 0;
       if (pi.stats) pi.stats.costUsd = piCost;
       const afterPi = budget?.remaining(args.projectDir);
-      if (pi.ok || pi.stopped || pi.timedOut || pi.limitExceeded || (budget && afterPi <= 0)) {
+      if (pi.ok || pi.stopped || pi.timedOut || pi.limitExceeded || pi.sideEffects || (budget && afterPi <= 0)) {
         result = budget && afterPi <= 0 && !pi.ok
           ? { ...pi, error: '本项目模型预算已用完，请调整预算后重试', limitExceeded: true }
-          : pi;
+          : pi.sideEffects && !pi.ok && !pi.stopped
+            ? { ...pi, error: `${pi.error}；已写入部分交付，未自动重跑，请检查产物后手动重试` }
+            : pi;
       }
       else {
         queued.signal.throwIfAborted();

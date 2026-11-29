@@ -93,3 +93,34 @@ test('stopping a Pi text task never enters the occupied SDK queue', async () => 
     assert.notEqual(result.queueTimedOut, true);
   } finally { for (const release of leases) await release(); await rm(root, { recursive: true, force: true }); }
 });
+
+test('Pi 写入后失败保留产物且不进入 SDK 回退队列', async () => {
+  const { root, projectDir, definition } = await fixture();
+  const leases = [];
+  try {
+    for (let i = 0; i < 3; i++) leases.push(await acquireCapacity({ root, lane: 'work', limit: 3 }));
+    const result = await runAgent({ runtimeRoot: root, projectDir, role: 'author', definition, mode: 'work', execution: 'pi',
+      queueTimeoutMs: 20, timeoutMs: 1000, prompt: '校对', taskSkills: ['proof'], taskOutputs: ['report/result.md'],
+      env: { MODEL_PI_BASE_URL: 'https://example.com/v1', MODEL_PI_API_KEY: 'test', MODEL_NAME: 'quick' },
+      makeAgent: ({ model, tools }) => ({ state: { messages: [] }, abort() {}, async prompt() {
+        assert.equal(model.maxTokens, 12000);
+        await tools.find(t => t.name === 'write_project').execute('1', { file: 'report/result.md', content: '第一轮已写入' });
+        throw Error('模型中断');
+      } }),
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.sideEffects, true);
+    assert.match(result.error, /未自动重跑/);
+    assert.notEqual(result.queueTimedOut, true);
+    assert.equal(await readFile(path.join(projectDir, 'report/result.md'), 'utf8'), '第一轮已写入');
+  } finally { for (const release of leases) await release(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('Pi 文本输出上限可配置且范围受限', async () => {
+  const { root, projectDir, definition } = await fixture();
+  try {
+    const bad = await runPiWork({ runtimeRoot: root, projectDir, definition, taskSkills: ['proof'], taskOutputs: ['report/result.md'], prompt: '校对',
+      env: { PI_WORK_MAX_OUTPUT_TOKENS: '90000' } });
+    assert.match(bad.error, /4096～32768/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
