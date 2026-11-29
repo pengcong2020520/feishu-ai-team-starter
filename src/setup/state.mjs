@@ -12,8 +12,8 @@ export function nextStage({ env, progress, depsReady, serviceRunning }) {
   if (missingModel(env).length) return 'model';
   if (!progress.modelOk) return 'model-check';
   if (!depsReady) return 'deps';
-  if (missingBots(env).length) return 'feishu';
-  if (!progress.groupReady) return 'group';
+  if (env.TEAM_MODE !== 'packages' && missingBots(env).length) return 'feishu';
+  if (env.TEAM_MODE !== 'packages' && !progress.groupReady) return 'group';
   if (!serviceRunning) return 'service';
   // 管理员助手排在服务后面：已搭好的人重跑 setup 先把服务拉起来，再补扫这一张码
   if (missingAdmin(env)) return 'admin';

@@ -1,12 +1,13 @@
 import { startPreview } from './preview.mjs';
 import { createTeam } from './team.mjs';
-import { teamModeNames } from './team-mode.mjs';
+import { teamModeNames, resolveTeamMode } from './team-mode.mjs';
 import { extraCredentials } from './packages/bindings.mjs';
 import { readDeployment } from './setup/deployment.mjs';
 
 process.loadEnvFile();
+const selectedMode = resolveTeamMode();
 const credentials = {};
-for (const role of ['product', 'designer', 'developer']) {
+for (const role of selectedMode === 'packages' ? [] : ['product', 'designer', 'developer']) {
   const prefix = `FEISHU_${role.toUpperCase()}_`;
   if (!process.env[`${prefix}APP_ID`] || !process.env[`${prefix}APP_SECRET`]) throw new Error(`缺少配置：${prefix}APP_ID 或 ${prefix}APP_SECRET`);
   credentials[role] = { appId: process.env[`${prefix}APP_ID`], appSecret: process.env[`${prefix}APP_SECRET`] };

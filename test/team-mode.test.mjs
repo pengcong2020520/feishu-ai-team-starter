@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
 import { resolveTeamMode } from '../src/team-mode.mjs';
 import { createTeam } from '../src/team.mjs';
 import { startPreview } from '../src/preview.mjs';
 import { runSetup } from '../src/setup/run.mjs';
 import { readEnv } from '../src/setup/env-file.mjs';
+import { nextStage } from '../src/setup/state.mjs';
 
 async function fixture(fn) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'team-mode-'));
@@ -39,6 +42,45 @@ test('setup 选择版本不创建机器人；服务运行时不能悄悄切换�
   assert.equal(readEnv(path.join(root, '.env')).TEAM_MODE, 'projects');
   assert.equal(await runSetup({ root, argv: ['mode', 'basic'], deps, log() {} }), 0);
   assert.equal(readEnv(path.join(root, '.env')).TEAM_MODE, 'basic');
+}));
+
+test('开放团队包独立模式跳过旧三机器人和旧入口群，并拦住旧网页写入', () => fixture(async root => {
+  assert.equal(resolveTeamMode({ root, env: { TEAM_MODE: 'packages' } }), 'packages');
+  assert.equal(nextStage({ env: { TEAM_MODE: 'packages', MODEL_BASE_URL: 'https://example.test', MODEL_API_KEY: 'key', MODEL_NAME: 'model' }, progress: { modelOk: true }, depsReady: true, serviceRunning: false }), 'service');
+  const output = [];
+  const deps = { depsReady: () => true, installStatus: () => ({ status: 'ok' }), serviceStatus: () => ({ running: false }) };
+  assert.equal(await runSetup({ root, argv: ['mode', 'packages'], deps, log: value => output.push(value) }), 0);
+  assert.equal(readEnv(path.join(root, '.env')).TEAM_MODE, 'packages');
+  const feishu = { sendText: async () => {}, sendCard: async () => 'card', patchCard: async () => {}, listChats: async () => [] };
+  const team = createTeam({ root, env: { TEAM_MODE: 'packages' }, credentials: {}, transport: () => feishu });
+  assert.equal(team.flow.legacyWritable, false);
+  const server = await startPreview({ root, assetsRoot: process.cwd(), flow: team.flow, feishu, recorder: team.recorder, workbenchPort: 0, modelPort: 0 });
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.workbenchPort}/api/demand`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workbench': '1' }, body: JSON.stringify({ text: '旧网页需求' }) });
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /仅运行团队包/);
+  } finally { await server.close(); }
+  await writeFile(path.join(root, 'data/state.json'), JSON.stringify({ groups: { legacy: { stage: 'done' } } }));
+  assert.throws(() => resolveTeamMode({ root, env: { TEAM_MODE: 'packages' } }), /已有旧网页项目/);
+}));
+
+test('团队服务可在未配置旧三机器人时启动独立团队包模式', () => fixture(async root => {
+  const probe = createServer();
+  await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
+  const port = probe.address().port;
+  await new Promise(resolve => probe.close(resolve));
+  await writeFile(path.join(root, '.env'), `TEAM_MODE=packages\nPREVIEW_PORT=${port}\n`);
+  const child = spawn(process.execPath, [path.join(process.cwd(), 'src/main.mjs')], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    const output = await new Promise((resolve, reject) => {
+      let text = '';
+      const timer = setTimeout(() => reject(Error(`启动超时：${text}`)), 5000);
+      const append = chunk => { text += chunk.toString(); if (text.includes('0 个机器人已连上飞书') && text.includes('开放团队包独立版')) { clearTimeout(timer); resolve(text); } };
+      child.stdout.on('data', append); child.stderr.on('data', append);
+      child.on('exit', code => { clearTimeout(timer); reject(Error(`服务退出 ${code}：${text}`)); });
+    });
+    assert.match(output, /开放团队包独立版/);
+  } finally { if (child.exitCode === null) { child.kill('SIGTERM'); await new Promise(resolve => child.once('exit', resolve)); } }
 }));
 
 for (const mode of ['basic', 'projects']) test(`${mode} 正式装配：工作台提需求按所选版本路由，澄清仍由原 workflow 执行`, () => fixture(async root => {
