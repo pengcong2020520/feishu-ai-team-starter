@@ -18,6 +18,7 @@ import { plainText, publicReply, publicError, replyElements } from '../presentat
 import { newProjectRequest } from './lobby.mjs';
 import { createDocumentSync } from './documents.mjs';
 import { applicationView } from './app-runner.mjs';
+import { runPlatformHook } from './hooks.mjs';
 
 const automaticReviewPolicy = '本项目创建者已选择平台自动审核模式：工作流的非问答确认关口由独立自动审核执行，审核通过后由平台写入 source=auto-review 的正式关口记录。这是已获授权的执行模式，不是跳过关口。包内一般的“等待用户/真人确认”措辞在这些关口按本模式执行；专业内容要求、问答补充、文件契约及对外发布授权不变。不能仅因缺少人工点击而拒绝合格交付，也不能假称真人已阅读。只有实际内容/依据不足才拒绝。';
 const copy = value => structuredClone(value);
@@ -298,6 +299,7 @@ export function createPackageEngine({ root = process.cwd(), agent = runAgent, re
         else if (!p.taskCompleted) { await runTask(p, pack, node, node.id); p.taskCompleted = true; await save(); }
         if (p.stopRequested) throw Error('已按要求停下');
         const outcome = node.type === 'task' ? await validateOutputs(pack, node, dir(p), p.visits[p.stage]) : 'next';
+        if (node.type === 'task') await runPlatformHook({ project: p, node, pack, directory: dir(p), save });
         let next = node[outcome];
         if (node.route) {
           const a = await readArtifact(pack, dir(p), node.route.artifact), branch = JSON.parse(a.text)?.[node.route.field];

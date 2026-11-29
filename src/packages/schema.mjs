@@ -72,6 +72,9 @@ export function validateDefinition(manifest, workflow) {
     if (![...m.workspace.directories].some(d => [app.entry, app.test, app.migration].every(f => within(d, f)))) throw Error('应用运行文件必须在同一工作区目录');
     const deployments = w.nodes.filter(n => n.validator === 'app-deployment');
     if (!w.nodes.some(n => n.validator === 'app-verification') || !deployments.length || deployments.some(d => !w.nodes.some(g => g.type === 'gate' && g.release && g.next === d.id))) throw Error('应用团队缺少实际测试或人工发布关口');
+    for (const node of w.nodes.filter(n => n.validator === 'app-verification')) {
+      if (!node.route || node.route.field !== 'status' || !node.route.cases.pass || !node.route.cases.revise) throw Error('应用测试节点必须按平台回执的 pass/revise 状态分流');
+    }
   }
   for (const e of m.examples) for (const a of e.expectedArtifacts) if (!artifacts.has(a)) throw Error(`示例引用未知产物 ${a}`);
   if (!roles.has(w.coordinator)) throw Error('协调角色不存在');
