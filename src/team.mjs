@@ -1,4 +1,3 @@
-import { createLegacyCoordinator } from './projects/coordinator.mjs';
 import { createFeishu } from './feishu.mjs';
 import { createFlow } from './flow/index.mjs';
 import { createRecorder } from './workbench/recorder.mjs';
@@ -10,29 +9,35 @@ import { readBindings } from './packages/bindings.mjs';
 import { createPackageLobby } from './packages/lobby.mjs';
 import { createPackageConnections } from './packages/connections.mjs';
 
-// 两种版本共用 Agent、阶段表和管理员，只在入口装配项目管理能力。
+// Existing legacy projects are read-only. All new project execution uses package DAGs.
 export function createTeam({ root = process.cwd(), env = process.env, credentials, workbenchBase, previewBase, agent, transport = createFeishu } = {}) {
   const mode = resolveTeamMode({ root, env });
-  const legacyEnabled = mode !== 'packages';
   const changeFeed = createChangeFeed(root);
   const recorder = createRecorder(root, { changeFeed });
-  let flow, projects, packageProjects, packages, lobby, legacyCoordinate;
+  let flow, projects, packageProjects, packages, lobby;
   const feishu = transport({ credentials, recorder,
     roleOrder: async chatId => { const p = await packages.get(chatId); return p ? p.roles.map(r => p.botBindings[r.id]).filter(Boolean) : Object.keys(credentials || {}); },
     observe: (identity, name) => (packageProjects || projects)?.observe(identity, name),
-    onDiscussion: async event => (await packages.get(event.chatId)) ? packages.syncContext(event.chatId) : legacyEnabled ? flow.syncContext(event.chatId) : undefined,
-    onUnaddressed: async event => (await packages.get(event.chatId)) ? packages.groupMessage(event) : legacyEnabled ? legacyCoordinate(event) : undefined,
-    onMessage: async event => (await packages.get(event.chatId)) ? event.chatType === 'group' ? packages.groupMessage(event) : packages.message(event) : await lobby.message(event) ? undefined : !legacyEnabled ? { ignored: true } : event.chatType === 'group' && await flow.getProject(event.chatId) ? legacyCoordinate(event) : flow.handleMessage(event),
+    onDiscussion: async event => (await packages.get(event.chatId)) ? packages.syncContext(event.chatId) : undefined,
+    onUnaddressed: async event => (await packages.get(event.chatId)) ? packages.groupMessage(event) : undefined,
+    onMessage: async event => {
+      const current = await packages.get(event.chatId);
+      if (current) return event.chatType === 'group' ? packages.groupMessage(event) : packages.message(event);
+      if (await flow.getProject(event.chatId)) {
+        await feishu.sendText(event.chatId, '这个旧网页项目已归档。请在团队工作台新建筑页项目，原成果仍可查看。', event.role);
+        return { archived: true };
+      }
+      return await lobby.message(event) ? undefined : { ignored: true };
+    },
     onAction: async event => {
-      if (!event.value?.action?.startsWith('package_')) return legacyEnabled ? flow.handleAction(event) : { toast: { type: 'error', content: '此安装仅运行团队包项目' } };
+      if (!event.value?.action?.startsWith('package_')) return { toast: { type: 'error', content: '旧网页项目已归档，请从团队工作台新建项目' } };
       // 飞书回调先返回；权限、过期校验和实际执行在同一个受控入口完成。
       void (event.value.action === 'package_start' ? lobby.action(event) : packages.action(event)).catch(error => feishu.sendText(event.chatId, error.message).catch(() => {}));
       return { toast: { type: 'info', content: '已收到，请看项目进度' } };
     },
   });
   if (mode === 'projects') projects = createProjectManager({ root, feishu, recorder, env });
-  flow = createFlow({ root, feishu, recorder, projects, workbenchBase, previewBase, ...(agent ? { agent } : {}) });
-  legacyCoordinate = createLegacyCoordinator({root,flow,recorder,agent});
+  flow = createFlow({ root, feishu, recorder, projects, workbenchBase, previewBase, readOnly: true, ...(agent ? { agent } : {}) });
   packageProjects = projects || createProjectManager({ root, feishu, recorder, env });
   packages = createPackageEngine({ root, feishu, recorder, projects: packageProjects, changeFeed, workbenchBase, bindings: id => readBindings(root, id), ...(agent ? { agent } : {}) });
   lobby = createPackageLobby({ root, engine: packages, projects: packageProjects, feishu, recorder });
@@ -42,7 +47,7 @@ export function createTeam({ root = process.cwd(), env = process.env, credential
   flow.packageProjects = packageProjects;
   flow.changeFeed = changeFeed;
   flow.mode = mode;
-  flow.legacyWritable = legacyEnabled;
+  flow.legacyWritable = false;
   flow.connections = createPackageConnections({ root, feishu, projects: packageProjects });
   // 旧编排扫描 workspace 时会把未知目录视为已完成；团队包项目由自己的持久化状态补入。
   const legacyState = flow.getState;
@@ -56,8 +61,7 @@ export function createTeam({ root = process.cwd(), env = process.env, credential
   };
   const legacyGet = flow.getProjectById;
   flow.getProjectById = async id => await packages.get(id) || legacyGet(id);
-  const legacyUpdateTeam = flow.updateTeam;
-  flow.updateTeam = async input => await packages.get(input.projectId) ? packages.updateTeam(input) : legacyUpdateTeam(input);
-  recorder.subscribe(record => { void packages.get(record.chatId).then(p => p ? packages.syncContext(record.chatId) : projects ? flow.syncContext(record.chatId) : undefined).catch(error => console.error(`项目讨论保存失败：${error.message}`)); });
+  flow.updateTeam = async input => await packages.get(input.projectId) ? packages.updateTeam(input) : Promise.reject(Error('旧网页项目已归档'));
+  recorder.subscribe(record => { void packages.get(record.chatId).then(p => p ? packages.syncContext(record.chatId) : undefined).catch(error => console.error(`项目讨论保存失败：${error.message}`)); });
   return { mode, recorder, feishu, flow };
 }

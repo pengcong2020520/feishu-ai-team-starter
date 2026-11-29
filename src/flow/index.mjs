@@ -23,7 +23,7 @@ const errorText = error => {
   return detail?.code != null ? `${error.message ?? '飞书调用失败'}（code ${detail.code}，msg ${detail.msg ?? ''}）` : error?.message ?? String(error);
 };
 
-export function createFlow({ root = process.cwd(), agent = runAgent, feishu, recorder, projects, id = randomUUID, previewBase = 'http://127.0.0.1:4871', workbenchBase = 'http://127.0.0.1:4870' } = {}) {
+export function createFlow({ root = process.cwd(), agent = runAgent, feishu, recorder, projects, id = randomUUID, previewBase = 'http://127.0.0.1:4871', workbenchBase = 'http://127.0.0.1:4870', readOnly = false } = {}) {
   if (!feishu?.sendText || !feishu?.sendCard || !feishu?.patchCard) throw new Error('缺少消息适配器');
   const stateFile = path.join(root, 'data/state.json');
   const jobs = new Map();
@@ -42,6 +42,7 @@ export function createFlow({ root = process.cwd(), agent = runAgent, feishu, rec
     state.groups ??= {};
     state.archived ??= [];
     state.proposals ??= {};
+    if (readOnly) return;
     for (const offer of Object.values(state.proposals)) offer.creating = false;
     // 上次服务停掉时（电脑重启、睡眠、被关掉）还在干活的项目：标成出错并在群里说明，好让用户发“重试”接着做
     for (const project of Object.values(state.groups)) {
@@ -751,5 +752,12 @@ export function createFlow({ root = process.cwd(), agent = runAgent, feishu, rec
       await retry(p, '服务自动恢复');
     }
   };
-  return { projects, resumeInterrupted, updateTeam, handleMessage, handleAction, getProject: get, getProjectById, syncContext: async chatId => { const p = await get(chatId); if (p?.dedicated) await projects.syncContext(p); }, waitForIdle: async chatId => { await ready; while (creations.has(chatId) || jobs.has(chatId) || talks.has(chatId)) await (creations.get(chatId) ?? jobs.get(chatId) ?? talks.get(chatId)); return get(chatId); }, getState };
+  const blocked = async () => { throw Error('旧网页项目已归档，只能查看；请从团队工作台新建项目'); };
+  return { projects, resumeInterrupted: readOnly ? async () => {} : resumeInterrupted,
+    updateTeam: readOnly ? blocked : updateTeam,
+    handleMessage: readOnly ? blocked : handleMessage,
+    handleAction: readOnly ? blocked : handleAction,
+    getProject: get, getProjectById,
+    syncContext: readOnly ? async () => {} : async chatId => { const p = await get(chatId); if (p?.dedicated) await projects.syncContext(p); },
+    waitForIdle: readOnly ? get : async chatId => { await ready; while (creations.has(chatId) || jobs.has(chatId) || talks.has(chatId)) await (creations.get(chatId) ?? jobs.get(chatId) ?? talks.get(chatId)); return get(chatId); }, getState };
 }

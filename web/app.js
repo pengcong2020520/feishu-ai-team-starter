@@ -6,7 +6,7 @@ const optionNode = (label, value) => { const node = el('option', label); node.va
 const colors = { product: '#3B82F6', designer: '#A86BF7', developer: '#2FBF71' };
 const tabs = [['prd','PRD'],['wireframe','线框'],['site','网页'],['walkthrough','走查页']];
 const artifactTabs = [...tabs, ['context','讨论']];
-const app = { state:{ groups:{},projects:[],colleagues:{} }, chats:[], view:'board', project:null, tab:'prd', role:'designer', roleProject:null, modelBase:'http://127.0.0.1:4871', refreshing:false, demandRequestId:null, roleDemandRequestId:null };
+const app = { state:{ groups:{},projects:[],colleagues:{} }, chats:[], view:'board', project:null, tab:'prd', role:'designer', roleProject:null, modelBase:'http://127.0.0.1:4871', readOnly:false, refreshing:false, demandRequestId:null, roleDemandRequestId:null };
 const params = values => new URLSearchParams(values).toString();
 async function json(path) { const response = await fetch(path); if (!response.ok) throw Error(await response.text()); return response.json(); }
 async function post(path, body) {
@@ -96,9 +96,9 @@ function header() {
   $('#count-working').classList.toggle('has-count', working.length > 0);
   $('#back').hidden = app.view === 'board';
   if (app.view === 'board') {
-    $('#page-title').textContent = 'AI 团队工作台';
+    $('#page-title').textContent = app.readOnly ? '旧网页项目档案' : 'AI 团队工作台';
     const queue = schedulerText(app.state.scheduler);
-    $('#page-subtitle').textContent = queue ? `3 个 AI 同事在做什么、哪里在等你 · ${queue}` : '3 个 AI 同事在做什么、哪里在等你';
+    $('#page-subtitle').textContent = app.readOnly ? '原项目只读查看；新项目请进入团队工作台' : queue ? `3 个 AI 同事在做什么、哪里在等你 · ${queue}` : '3 个 AI 同事在做什么、哪里在等你';
   } else if (app.view === 'project') {
     const p = project(app.project);
     $('#page-title').textContent = p ? `#${p.number} ${p.name}` : '项目详情';
@@ -308,7 +308,7 @@ function renderMessage(event) {
   if (card.extra) { const textarea = el('textarea'); textarea.placeholder = '其他补充'; textarea.oninput = () => formValue[card.extra] = textarea.value; body.append(textarea); }
   const actions = el('div', null, 'card-actions');
   for (const link of card.links || []) { const anchor = el('a', `${link.label} ↗`); anchor.href = link.url; anchor.target = '_blank'; anchor.rel = 'noopener'; actions.append(anchor); }
-  for (const choice of card.buttons || []) {
+  for (const choice of app.readOnly ? [] : card.buttons || []) {
     if (!choice.value) continue;
     const button = el('button', choice.label, ['confirm', 'answer', 'retry', 'start', 'revise', 'steer'].includes(choice.value.action) ? 'confirm' : ['reject', 'end', 'stop'].includes(choice.value.action) ? 'reject' : '');
     button.onclick = async () => { try { const result = await post('/api/action', { chatId: event.chatId, role: event.role, value: choice.value, formValue }); notice(result.toast?.content || '已提交'); await refresh(); } catch (error) { notice(error.message); } };
@@ -364,7 +364,7 @@ function renderRoles() {
   for (const item of candidates) { const choice = el('option', `#${item.number} ${item.name} · ${item.source}`); choice.value = item.id; select.append(choice); }
   if (app.roleProject) select.value = app.roleProject;
   const updateCompose = () => {
-    const current = project(app.roleProject), disabled = !(candidates.length || (app.role === 'product' && app.roleProject === 'new'));
+    const current = project(app.roleProject), disabled = app.readOnly || !(candidates.length || (app.role === 'product' && app.roleProject === 'new'));
     $('#role-project-hint').textContent = app.roleProject === 'new' ? roleProjectHint(null, app.role) : current ? roleProjectHint(current, app.role) : '';
     $('#role-input').disabled = disabled;
     $('#role-form button').disabled = disabled;
@@ -422,6 +422,10 @@ async function refresh() {
     app.state = state;
     app.chats = Array.isArray(chats) ? chats : [];
     app.modelBase = config.modelBase || app.modelBase;
+    app.readOnly = config.legacyWritable === false;
+    $('#new-demand').hidden = app.readOnly;
+    $('#project-form').hidden = app.readOnly;
+    $('#role-form').hidden = app.readOnly;
     $('#sync-label').textContent = '飞书同步中';
     $('.sync').classList.remove('offline');
     render();

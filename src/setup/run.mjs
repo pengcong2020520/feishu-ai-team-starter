@@ -61,6 +61,7 @@ export async function runSetup({ root, argv = [], env = process.env, readStdin =
     const fileEnv = readEnv(envFile);
     const progress = readProgress(root);
     const bots = team.length - missingBots(fileEnv).length;
+    const packageMode = resolveTeamMode({ root, env: fileEnv }) === 'packages';
     const mark = ok => (ok ? '✓' : '…');
     log(['', '== 当前进度 ==',
       `版本：${teamModeNames[resolveTeamMode({ root, env: fileEnv })]}`,
@@ -68,8 +69,8 @@ export async function runSetup({ root, argv = [], env = process.env, readStdin =
       `团队包审核：${({ human: '人工确认', auto: '独立自动审核' })[fileEnv.TEAM_REVIEW_MODE] || '尚未选择（沿用原工作流关口）'}`,
       `${mark(progress.modelOk && !missingModel(fileEnv).length)} 模型`,
       `${mark(depsOk())} 依赖`,
-      `${mark(bots === team.length)} 飞书机器人 ${bots}/${team.length}`,
-      `${mark(progress.groupReady)} 飞书群「AI 团队」`,
+      packageMode ? '… 团队机器人：选包后按该团队角色连接' : `${mark(bots === team.length)} 飞书机器人 ${bots}/${team.length}`,
+      packageMode ? null : `${mark(progress.groupReady)} 飞书群「AI 团队」`,
       `${mark(serviceRunning())} 团队服务`,
       `${mark(!missingAdmin(fileEnv))} AI 管理员助手`,
       '', '== 下一步 ==', ...lines.filter(Boolean)].join('\n'));

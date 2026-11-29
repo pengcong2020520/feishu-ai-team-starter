@@ -14,8 +14,8 @@ const BOTS = TEAM + ADMIN;
 
 function setupRoot(envText, chosen = true) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'setup-run-'));
-  writeFileSync(path.join(root, '.env.example'), '# 模板\nMODEL_BASE_URL=https://example.com/api/compatible\nMODEL_API_KEY=xxx\nMODEL_NAME=xxx\n');
-  if (envText !== undefined) writeFileSync(path.join(root, '.env'), envText, { mode: 0o600 });
+  writeFileSync(path.join(root, '.env.example'), '# 旧安装测试模板\nTEAM_MODE=basic\nMODEL_BASE_URL=https://example.com/api/compatible\nMODEL_API_KEY=xxx\nMODEL_NAME=xxx\n');
+  if (envText !== undefined) writeFileSync(path.join(root, '.env'), `TEAM_MODE=basic\n${envText}`, { mode: 0o600 });
   if (chosen) selectDeployment(root, 'local');
   return root;
 }

@@ -20,12 +20,11 @@ export function createPackageLobby({ root, engine, projects, feishu, recorder })
   const save = () => { const value = structuredClone(state); const task = writes.then(() => atomicJson(file, value)); writes = task.catch(() => {}); return task; };
   return {
     async message(event) {
-      if (['product', 'designer', 'developer'].includes(event.role)) return false;
       if (event.senderType && event.senderType !== 'user') return true;
       await ready;
       const packages = latestPackages(await listPackages(root)), bindings = await readBindings(root);
       const candidates = packages.filter(p => bindings[p.id]?.roles?.[p.coordinator] === event.role);
-      if (!candidates.length) { await feishu.sendText(event.chatId, '请向这支团队的协调同事提出新目标，或在工作台“团队与项目”创建。', event.role); return true; }
+      if (!candidates.length) return false;
       if (candidates.length !== 1) { await feishu.sendText(event.chatId, '这个机器人对应多个团队或版本，请在工作台“团队与项目”选择后创建项目。', event.role); return true; }
       if (!projects) { await feishu.sendText(event.chatId, '请先连接这支团队，再创建独立飞书项目群。', event.role); return true; }
       const pack = candidates[0], proposal = { cardId: randomUUID(), requestId: randomUUID(), text: event.text, name: projectLabel(event.text), role: event.role, package: { id: pack.id, version: pack.version, hash: pack.hash }, identity: event.identity, source: event.source || 'feishu', sourceProjectId: event.sourceProjectId };
