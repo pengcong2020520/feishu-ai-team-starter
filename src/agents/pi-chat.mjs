@@ -26,7 +26,7 @@ export function parsePiChat(text) {
   return data;
 }
 
-export async function piChatTools({ root, projectDir, definition }) {
+export async function piChatTools({ root, projectDir, definition, maxCalls = 12, onRead }) {
   const base = await realpath(projectDir);
   const store = await projectKnowledge(root, projectDir);
   let calls = 0;
@@ -37,7 +37,7 @@ export async function piChatTools({ root, projectDir, definition }) {
     return target;
   };
   const limited = fn => async (...args) => {
-    if (++calls > 12) throw Error('本轮只读工具次数已达上限');
+    if (++calls > maxCalls) throw Error('本轮只读工具次数已达上限');
     return asText(await fn(...args));
   };
   return [
@@ -49,6 +49,7 @@ export async function piChatTools({ root, projectDir, definition }) {
         if (!(await stat(target)).isFile()) throw Error('只能读取文件');
         const content = await readFile(target, 'utf8');
         if (content.length > 2_000_000) throw Error('文件过大');
+        onRead?.(file);
         return { file, offset, text: content.slice(offset, offset + 8000), totalChars: content.length, more: offset + 8000 < content.length };
       }),
     },

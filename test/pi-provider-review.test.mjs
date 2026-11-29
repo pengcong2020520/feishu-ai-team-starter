@@ -1,0 +1,78 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { piRouteModel } from '../src/agents/pi-route.mjs';
+import { parsePiReview, runPiReview, runPiReadOnly } from '../src/agents/pi-review.mjs';
+import { runAgent } from '../src/agents/run.mjs';
+import { acquireCapacity } from '../src/agents/capacity.mjs';
+
+test('Pi model supports explicit OpenAI-compatible protocol without SDK configuration', () => {
+  const common = { MODEL_PI_BASE_URL: 'https://example.com/v1', MODEL_PI_API_KEY: 'test-key', MODEL_FAST_NAME: 'quick-model' };
+  for (const api of ['anthropic-messages', 'openai-completions', 'openai-responses']) {
+    const { model } = piRouteModel({ ...common, MODEL_PI_API: api });
+    assert.equal(model.api, api);
+    assert.equal(model.baseUrl, common.MODEL_PI_BASE_URL);
+  }
+  assert.throws(() => piRouteModel({ ...common, MODEL_PI_API: 'wrong' }), /MODEL_PI_API/);
+});
+
+test('Pi review requires real project reads and returns structured evidence', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'pi-review-'));
+  const projectDir = path.join(root, 'workspace', 'project');
+  await mkdir(path.join(projectDir, 'report'), { recursive: true });
+  await writeFile(path.join(projectDir, 'report/result.md'), '具体报告正文');
+  const reads = [];
+  try {
+    const result = await runPiReview({ runtimeRoot: root, projectDir, prompt: '检查报告', outputSchema: { type: 'object' }, definition: { sharedPrompt: '团队规则', promptText: '审核员', read: ['report/'], knowledgePages: [] },
+      env: { MODEL_PI_BASE_URL: 'https://example.com/v1', MODEL_PI_API_KEY: 'test', MODEL_NAME: 'quick' },
+      onProgress: value => reads.push(value),
+      makeAgent: ({ tools }) => ({
+        prompt: async () => { const read = tools.find(t => t.name === 'read_project'); const value = await read.execute('call', { file: 'report/result.md' }); assert.match(value.content[0].text, /具体报告正文/); },
+        state: { messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: JSON.stringify({ passed: true, summary: '报告结构完整', blockers: [], evidence: [{ artifact: 'report', reason: '已读取正文并检查' }] }) }] }] },
+      }),
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(reads, [{ tool: 'Read', file: 'report/result.md', status: 'succeeded' }]);
+    assert.equal(result.structured.evidence[0].artifact, 'report');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('Pi review rejects incomplete evidence', () => {
+  assert.throws(() => parsePiReview('{"passed":true,"summary":"好","blockers":[],"evidence":[{"artifact":"x","reason":""}]}'), /依据无效/);
+});
+
+test('archive uses Pi read-only JSON path', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'pi-archive-'));
+  const projectDir = path.join(root, 'workspace/project');
+  await mkdir(path.join(projectDir, 'context'), { recursive: true });
+  try {
+    const result = await runPiReadOnly({ runtimeRoot: root, projectDir, mode: 'archive', prompt: '归档证据', outputSchema: { type: 'object' }, definition: { sharedPrompt: '规则', promptText: '归档员', read: ['context/'], knowledgePages: [] }, env: { MODEL_PI_BASE_URL: 'https://example.com/v1', MODEL_PI_API_KEY: 'test', MODEL_NAME: 'quick' },
+      makeAgent: () => ({ prompt: async () => {}, state: { messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: '{"summary":"真实归档","outcome":"成果","tags":["研究"],"milestones":[]}' }] }] } }),
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.structured.summary, '真实归档');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('read-only review does not wait for three occupied SDK slots', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'pi-review-lane-'));
+  const leases = [], projectDir = path.join(root, 'workspace/project');
+  await mkdir(path.join(projectDir, 'report'), { recursive: true });
+  await writeFile(path.join(projectDir, 'report/result.md'), '已完成报告');
+  const before = Object.fromEntries(['MODEL_PI_BASE_URL', 'MODEL_PI_API_KEY', 'MODEL_NAME', 'PI_REVIEW_RUNTIME'].map(k => [k, process.env[k]]));
+  try {
+    process.env.MODEL_PI_BASE_URL = 'https://example.com/v1'; process.env.MODEL_PI_API_KEY = 'test'; process.env.MODEL_NAME = 'quick'; process.env.PI_REVIEW_RUNTIME = 'pi';
+    for (let i = 0; i < 3; i++) leases.push(await acquireCapacity({ root, lane: 'work', limit: 3 }));
+    const result = await runAgent({ runtimeRoot: root, projectDir, role: 'chief', mode: 'review', prompt: '只读审核', outputSchema: { type: 'object' }, definition: { sharedPrompt: '规则', promptText: '审核员', read: ['report/'], knowledgePages: [] }, queueTimeoutMs: 200,
+      makeAgent: ({ tools }) => ({ prompt: async () => { await tools.find(t => t.name === 'read_project').execute('call', { file: 'report/result.md' }); }, state: { messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: JSON.stringify({ passed: true, summary: '通过', blockers: [], evidence: [{ artifact: 'report', reason: '正文已读' }] }) }] }] } }),
+    });
+    assert.equal(result.ok, true, result.error);
+    assert.notEqual(result.queueTimedOut, true);
+  } finally {
+    for (const [key, value] of Object.entries(before)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    for (const release of leases) await release();
+    await rm(root, { recursive: true, force: true });
+  }
+});

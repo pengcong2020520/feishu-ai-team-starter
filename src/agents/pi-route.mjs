@@ -1,6 +1,8 @@
 import { Agent } from '@earendil-works/pi-agent-core';
 import { createModels, createProvider, envApiKeyAuth } from '@earendil-works/pi-ai';
 import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy';
+import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
+import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy';
 import { randomUUID } from 'node:crypto';
 import { budgetRates } from './budget.mjs';
 
@@ -17,11 +19,14 @@ export function parseRoute(text, schema) {
 }
 
 export function piRouteModel(env = process.env) {
-  const baseUrl = env.MODEL_BASE_URL, id = env.MODEL_FAST_NAME || env.MODEL_NAME;
-  if (!baseUrl || !env.MODEL_API_KEY || !id) throw Error('缺少 Pi 路由模型配置');
+  const baseUrl = env.MODEL_PI_BASE_URL || env.MODEL_BASE_URL, id = env.MODEL_FAST_NAME || env.MODEL_NAME;
+  const api = env.MODEL_PI_API || 'anthropic-messages';
+  const implementations = { 'anthropic-messages': anthropicMessagesApi, 'openai-completions': openAICompletionsApi, 'openai-responses': openAIResponsesApi };
+  if (!implementations[api]) throw Error('MODEL_PI_API 只支持 anthropic-messages、openai-completions、openai-responses');
+  if (!baseUrl || !(env.MODEL_PI_API_KEY || env.MODEL_API_KEY) || !id) throw Error('缺少 Pi 路由模型配置');
   const rates = budgetRates(env);
   const model = {
-    id, name: id, api: 'anthropic-messages', provider: 'team-gateway', baseUrl,
+    id, name: id, api, provider: 'team-gateway', baseUrl,
     reasoning: false, input: env.MODEL_VISION_INPUT === '1' ? ['text', 'image'] : ['text'],
     cost: rates ? { input: rates.input, output: rates.output, cacheRead: rates.cacheRead, cacheWrite: rates.cacheWrite } : { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 128000, maxTokens: 1024,
@@ -29,8 +34,8 @@ export function piRouteModel(env = process.env) {
   const models = createModels();
   models.setProvider(createProvider({
     id: 'team-gateway', name: 'Team gateway', baseUrl,
-    auth: { apiKey: envApiKeyAuth('Team gateway key', ['MODEL_API_KEY']) },
-    models: [model], api: anthropicMessagesApi(),
+    auth: { apiKey: envApiKeyAuth('Team gateway key', ['MODEL_PI_API_KEY', 'MODEL_API_KEY']) },
+    models: [model], api: implementations[api](),
   }));
   return { models, model };
 }

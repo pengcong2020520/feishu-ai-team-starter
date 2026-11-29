@@ -12,7 +12,7 @@
 
 - 团队包由角色提示词、Skill、协作 Skill、`workflow.json`、workspace、交付契约及可选 `knowledge: {format:"wiki/1",pages:[...]}` 组成。包版本不可变；旧项目锁定其创建时的版本。项目数据、协作记忆、管理员个人记忆按项目和身份分区，不自动导出。见 [Wiki 知识层](docs/Wiki知识层.md)。
 - `src/packages/` 是唯一新项目编排入口。验证器只读且可重跑；平台 Hook 成功记录后不重复执行。团队包项目和工作台变化游标存于 SQLite；旧 JSON 只用于一次迁移和备份。避免全盘轮询和每次请求重算包哈希。
-- 群路由与普通项目问答使用 Pi `@earendil-works/pi-ai` / `pi-agent-core`；Pi 问答只开放本项目授权目录与 Wiki 的只读工具，失败回退 SDK。正式任务仍使用 Claude Agent SDK。执行名额分三条跨进程队列：正式任务 `AGENT_CONCURRENCY=3`、Pi 快车道 `FAST_CONCURRENCY=16`、管理员固定 1；Pi 失败转 SDK 前先释放快车道名额。`MODEL_FAST_NAME` 可选；`PI_ROUTE_RUNTIME=sdk`、`PI_CHAT_RUNTIME=sdk` 可回退。模型用量区分主调用与缓存；不要用压缩或截断丢失原始讨论。
+- 群路由、普通项目问答、独立只读审核及项目档案整理使用 Pi `@earendil-works/pi-ai` / `pi-agent-core`；Pi 只能按角色权限读当前项目文件与 Wiki，审核须实际读取受检产物，失败回退 SDK。写交付和 Skill 任务仍使用 Claude Agent SDK。执行名额分三条跨进程队列：正式任务 `AGENT_CONCURRENCY=3`、Pi 快车道 `FAST_CONCURRENCY=16`、管理员固定 1；Pi 失败转 SDK 前先释放快车道名额。Pi 接口类型、地址、密钥可用 `MODEL_PI_API`、`MODEL_PI_BASE_URL`、`MODEL_PI_API_KEY` 单独配置；`PI_ROUTE_RUNTIME=sdk`、`PI_CHAT_RUNTIME=sdk`、`PI_REVIEW_RUNTIME=sdk`、`PI_ARCHIVE_RUNTIME=sdk` 可回退。模型用量区分主调用与缓存；不要用压缩或截断丢失原始讨论。
 - 飞书入站附件由原消息所在会话的机器人通过 `im.v1.messageResource.get` 下载。PDF（需 pdftotext）、XLSX、CSV/文本提取有界内容；图片须配置 `MODEL_VISION_NAME` 且模型真实支持图片输入，识图失败明确标未读。附件提取结果随原消息记录进入项目讨论，不能把文件名或 key 当作已读内容。单条最多处理 3 个附件、每个最多 8 MB，超出部分要明确提示未读。
 - 可选项目费用阈值用 `AGENT_PROJECT_BUDGET_USD` 与模型百万 token 价格设置，SQLite 持久化估算用量。预算用尽返回可重试错误；不得假称这个估算是服务商的精确账单。
 - 角色和管理员的飞书回复使用 `src/presentation.mjs`：先给当前问题的结论，篇幅随任务调整，避免机械三节模板。卡片动作、文档跳转、普通对话须在呈现上可辨。专业 Skill、workflow、文档契约优先；[文档呈现规范](docs/文档与飞书呈现规范.md) 补充飞书发布和图文规则。
