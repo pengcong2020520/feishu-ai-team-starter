@@ -2,6 +2,7 @@ import { Agent } from '@earendil-works/pi-agent-core';
 import { createModels, createProvider, envApiKeyAuth } from '@earendil-works/pi-ai';
 import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy';
 import { randomUUID } from 'node:crypto';
+import { budgetRates } from './budget.mjs';
 
 const MAX_PROMPT_CHARS = 24000;
 
@@ -18,10 +19,11 @@ export function parseRoute(text, schema) {
 export function piRouteModel(env = process.env) {
   const baseUrl = env.MODEL_BASE_URL, id = env.MODEL_FAST_NAME || env.MODEL_NAME;
   if (!baseUrl || !env.MODEL_API_KEY || !id) throw Error('缺少 Pi 路由模型配置');
+  const rates = budgetRates(env);
   const model = {
     id, name: id, api: 'anthropic-messages', provider: 'team-gateway', baseUrl,
     reasoning: false, input: ['text'],
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    cost: rates ? { input: rates.input, output: rates.output, cacheRead: rates.cacheRead, cacheWrite: rates.cacheWrite } : { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 128000, maxTokens: 1024,
   };
   const models = createModels();
@@ -33,13 +35,18 @@ export function piRouteModel(env = process.env) {
   return { models, model };
 }
 
-export async function runPiRoute({ prompt, outputSchema, timeoutMs = 60000, runtimeRoot, env = process.env, makeAgent }) {
+export async function runPiRoute({ prompt, outputSchema, timeoutMs = 60000, runtimeRoot, env = process.env, makeAgent, budgetUsd }) {
   const started = Date.now();
   const stats = { turns: 0, durationMs: 0, inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 };
   if (typeof prompt !== 'string' || prompt.length > MAX_PROMPT_CHARS) return { ok: false, error: '路由上下文过长，请缩短最近讨论', stats };
   let agent, timer;
   try {
     if (runtimeRoot && !runtimeRoot.startsWith('/')) throw Error('运行目录必须是绝对路径');
+    const rates = budgetRates(env);
+    if (budgetUsd && rates) {
+      const worstCase = ((prompt.length * 2 + 4000) * rates.input + 1024 * rates.output) / 1_000_000;
+      if (worstCase > budgetUsd) throw Error('本项目剩余预算不足以完成安全路由');
+    }
     const { models, model } = piRouteModel(env);
     agent = makeAgent ? makeAgent({ model, models }) : new Agent({
       sessionId: randomUUID(),
@@ -59,6 +66,7 @@ export async function runPiRoute({ prompt, outputSchema, timeoutMs = 60000, runt
       stats.outputTokens += reply.usage?.output || 0;
       stats.cacheReadInputTokens += reply.usage?.cacheRead || 0;
       stats.cacheCreationInputTokens += reply.usage?.cacheWrite || 0;
+      stats.costUsd = (stats.costUsd || 0) + (reply.usage?.cost?.total || 0);
     }
     const reply = replies.at(-1);
     if (!reply || reply.stopReason !== 'stop') throw Error(reply?.errorMessage || 'Pi 路由未完成');

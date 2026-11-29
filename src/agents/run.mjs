@@ -15,6 +15,7 @@ import { wikiInstructions } from '../knowledge/wiki.mjs';
 import { requestUsage } from './usage.mjs';
 import { atomicJson } from '../packages/store.mjs';
 import { runPiRoute } from './pi-route.mjs';
+import { createProjectBudget } from './budget.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const tools = ['Read', 'Write', 'Edit', 'Glob', 'Skill'];
@@ -125,7 +126,7 @@ function inputChannel(prompt) {
 }
 
 export function createRunAgent(queryImpl = query) {
-  return async function runAgent({ role, prompt, projectDir, resume, onProgress, timeoutMs, mode = 'work', control, isolateSession = false, definition, outputSchema, runtimeRoot = root }) {
+  return async function runAgent({ role, prompt, projectDir, resume, onProgress, timeoutMs, mode = 'work', control, isolateSession = false, definition, outputSchema, runtimeRoot = root, budgetUsd }) {
     const started = Date.now();
     const stats = { turns: 0, durationMs: 0, inputTokens: 0, outputTokens: 0 };
     let sessionId = null;
@@ -216,6 +217,7 @@ export function createRunAgent(queryImpl = query) {
         abortController,
         model: definition && spec.model !== 'default' ? process.env[`MODEL_${spec.model.toUpperCase()}_NAME`] || process.env.MODEL_NAME : process.env.MODEL_NAME,
         maxTurns: chat || routing ? 6 : research ? 60 : 30,
+        ...(budgetUsd ? { maxBudgetUsd: budgetUsd } : {}),
         env: {
           PATH: process.env.PATH ?? '',
           HOME: configDir,
@@ -254,6 +256,7 @@ export function createRunAgent(queryImpl = query) {
       stats.turns = result.num_turns ?? 0;
       stats.durationMs = result.duration_ms ?? Date.now() - started;
       Object.assign(stats, requestUsage(result,turnUsage,previous?.complete?previous.modelUsage:undefined,Boolean(options.resume && options.resume===sessionId)));
+      if (result.total_cost_usd > 0) stats.costUsd = result.total_cost_usd;
       if(sessionId)await atomicJson(usageFile(sessionId),{complete:true,modelUsage:result.modelUsage||null});
       return result.subtype === 'success' && !result.is_error
         ? { ok: true, text: !chat && !outputSchema && typeof result.structured_output?.reply === 'string' ? result.structured_output.reply : result.result ?? '', rawText: result.result ?? '', structured: result.structured_output ?? null, sessionId, stats }
@@ -276,18 +279,28 @@ export async function runAgent(args) {
   const queued = new AbortController();
   let queueTimedOut = false;
   const queueTimer = ['chat', 'route'].includes(args.mode) ? setTimeout(() => { queueTimedOut = true; queued.abort(); }, args.queueTimeoutMs ?? (args.timeoutMs || 60000)) : null;
-  let release;
+  let release, budget;
   if (args.control) { args.control.stop = async () => queued.abort(); args.control.steer = () => false; }
   try {
     release = await acquireCapacity({ root: args.runtimeRoot || root, role: args.role, project: path.basename(args.projectDir), signal: queued.signal, onQueued: args.onQueued });
     clearTimeout(queueTimer);
     queued.signal.throwIfAborted();
+    if (existsSync(path.join(args.runtimeRoot || root, '.env'))) process.loadEnvFile(path.join(args.runtimeRoot || root, '.env'));
+    budget = createProjectBudget(args.runtimeRoot || root);
+    const remaining = budget?.remaining(args.projectDir);
+    if (budget && remaining <= 0) throw Error('本项目模型预算已用完，请调整预算后重试');
+    let result;
     if (args.mode === 'route' && process.env.PI_ROUTE_RUNTIME !== 'sdk') {
-      if (existsSync(path.join(args.runtimeRoot || root, '.env'))) process.loadEnvFile(path.join(args.runtimeRoot || root, '.env'));
-      return await runPiRoute(args);
+      result = await runPiRoute({ ...args, budgetUsd: remaining });
+    } else {
+      result = await execute({ ...args, budgetUsd: remaining });
     }
-    return await execute(args);
+    if (budget) {
+      result.stats ||= {};
+      result.stats.costUsd = budget.record(args.projectDir, result.stats);
+    }
+    return result;
   } catch (error) {
     return { ok: false, text: '', sessionId: null, error: queueTimedOut ? '等待执行名额超时，尚未开始回答' : queued.signal.aborted ? '已取消排队' : error.message, ...(queueTimedOut ? { queueTimedOut: true } : queued.signal.aborted ? { stopped: true } : {}), stats: { turns: 0, durationMs: 0, inputTokens: 0, outputTokens: 0 } };
-  } finally { clearTimeout(queueTimer); await release?.(); }
+  } finally { clearTimeout(queueTimer); budget?.close(); await release?.(); }
 }
