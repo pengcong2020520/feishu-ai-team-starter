@@ -25,9 +25,12 @@ test('快车道满载不会挡住正式任务或管理员；第十七个快任�
   try {
     for (let i = 0; i < 16; i++) leases.push(await acquireCapacity({ root, lane: 'fast', limit: 16, role: 'chat' }));
     const abort = new AbortController();
-    let queued = false;
-    const waiting = acquireCapacity({ root, lane: 'fast', limit: 16, role: 'overflow', signal: abort.signal, intervalMs: 5, onQueued: value => { queued = value; } });
-    await new Promise(resolve => setTimeout(resolve, 25));
+    let queued = false, notifyQueued;
+    const queuedEvent = new Promise(resolve => { notifyQueued = resolve; });
+    const waiting = acquireCapacity({ root, lane: 'fast', limit: 16, role: 'overflow', signal: abort.signal, intervalMs: 5, onQueued: value => { queued = value; if (value) notifyQueued(); } });
+    let timeout;
+    try { await Promise.race([queuedEvent, new Promise((_, reject) => { timeout = setTimeout(() => reject(Error('快车道未排队')), 2000); })]); }
+    finally { clearTimeout(timeout); }
     assert.equal(queued, true);
     leases.push(await acquireCapacity({ root, lane: 'work', limit: 3, role: 'work' }));
     leases.push(await acquireCapacity({ root, lane: 'admin', role: 'admin' }));

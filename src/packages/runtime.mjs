@@ -37,10 +37,11 @@ export async function initializeWorkspace(pack, directory) {
     try { await writeFile(target, pack.files.get(item.source), { flag: 'wx', mode: 0o600 }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
   }
 }
-export async function validateOutputs(pack, node, directory, round = 1) {
+export async function validateOutputs(pack, node, directory, round = 1, { skipPlatform = false } = {}) {
   // 只检查交付文件。测试和发布属于平台 Hook，不在可重试的校验器内执行。
   for (const id of node.outputs) {
     const a = pack.manifest.artifacts.find(a => a.id === id);
+    if (skipPlatform && ({ 'app-verification': 'qa/verification.json', 'app-deployment': 'release/deployment.json' })[node.validator] === a.path) continue;
     const file = await safeFile(directory, a.path), bytes = await readFile(file);
     if (bytes.length < a.minBytes || !bytes.toString().trim()) throw Error(`交付文件为空或过短：${a.path}`);
     if (a.format === 'json') { const value = JSON.parse(bytes); for (const key of a.requiredKeys) if (value?.[key] === undefined) throw Error(`交付 JSON 缺少 ${key}：${a.path}`); }
