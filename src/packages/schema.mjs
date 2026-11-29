@@ -76,6 +76,10 @@ export function validateDefinition(manifest, workflow) {
     for (const node of w.nodes.filter(n => n.validator === 'app-verification')) {
       if (!node.route || node.route.field !== 'status' || !node.route.cases.pass || !node.route.cases.revise) throw Error('应用测试节点必须按平台回执的 pass/revise 状态分流');
     }
+    for (const node of w.nodes.filter(n => ['app-verification', 'app-deployment'].includes(n.validator))) {
+      const required = node.validator === 'app-verification' ? 'qa/verification.json' : 'release/deployment.json';
+      if (node.type !== 'task' || !node.outputs.some(id => m.artifacts.find(a => a.id === id)?.path === required)) throw Error(`平台 Hook 节点必须声明 ${required} 回执`);
+    }
   }
   for (const e of m.examples) for (const a of e.expectedArtifacts) if (!artifacts.has(a)) throw Error(`示例引用未知产物 ${a}`);
   if (!roles.has(w.coordinator)) throw Error('协调角色不存在');

@@ -36,7 +36,11 @@ test('五角色完整应用流程、HTTP、持久化与故障回滚', { skip: !l
         else await put(dir, 'architecture/plan.md', '# 架构\nNode HTTP 服务提供 GET/POST 接口，SQLite 持久保存，迁移单独执行。');
       }
       if (args.role === 'developer') { if (args.prompt.includes('根据架构复核记录')) repairs++; await cp('examples/app-studio-demo/app', path.join(dir, 'app'), { recursive: true, force: true }); }
-      if (args.role === 'qa') await put(dir, args.prompt.includes('qa/verification.json') ? 'qa/verification.json' : 'release/deployment.json', '{"status":"pending"}');
+      if (args.role === 'qa') {
+        assert.deepEqual(args.definition.write, []);
+        assert.ok(!args.definition.tools.includes('Write'));
+        assert.match(args.prompt, /不能自行写占位文件/);
+      }
       return { ok: true, text: '完成', sessionId: args.role + '-session', stats: { turns: 1, durationMs: 1, inputTokens: 1, outputTokens: 1 } };
     };
     const engine = createPackageEngine({ root, recorder: createRecorder(root), agent });
