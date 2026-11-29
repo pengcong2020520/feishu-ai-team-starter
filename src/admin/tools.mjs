@@ -21,17 +21,23 @@ const label = p => `#${p.number}「${p.name}」`;
 // 代点属于关口授权：只识别完整、明确的短指令，不从自由文本里截取“确认”二字。
 function gateConsent(text) {
   let command = text.normalize('NFKC').replace(/\s+/g, '').replace(/[。!！]+$/, '');
-  command = command.replace(/^(?:设计|网页|页面|PRD|需求)?(?:没问题|没有问题)[,，;；。]/i, '');
   command = command.replace(/^(?:请(?:你)?(?:帮我|替我)?|帮我|替我|我)/, '');
   const targets = [...command.matchAll(/(?:项目#?|#)([1-9]\d*)(?:的)?/g)];
   if (targets.length > 1) return null;
   command = command.replace(/(?:项目#?|#)([1-9]\d*)(?:的)?/g, '');
-  const match = command.match(/^(验收通过|确认|通过|打回)(PRD|需求|设计|网页|页面)?$/i);
+  const natural = command.match(/^(.{1,64})(?:没问题|没有问题)[,，;；。](确认|通过)$/i);
+  const match = natural ? [null, natural[2], natural[1]] : command.match(/^(验收通过|确认|通过|打回)(.{0,64})$/i);
   if (!match) return null;
-  const subject = match[2]?.toLowerCase();
-  if (match[1] === '验收通过' && subject && !['网页', '页面'].includes(subject)) return null;
-  const stage = match[1] === '验收通过' ? 'accept' : ({ prd: 'confirm_prd', '需求': 'confirm_prd', '设计': 'confirm_design', '网页': 'accept', '页面': 'accept' })[subject];
-  return { action: match[1] === '打回' ? 'reject' : 'confirm', stage, project: targets[0] ? Number(targets[0][1]) : null };
+  const subject = match[2]?.replace(/^的/, '').replace(/^[「《]|[」》]$/g, '').toLowerCase() || null;
+  if (match[1] === '验收通过' && subject) return null;
+  return { action: match[1] === '打回' ? 'reject' : 'confirm', subject, project: targets[0] ? Number(targets[0][1]) : null };
+}
+
+function matchesGate(p, subject) {
+  if (!subject) return true;
+  if (p.package) return [p.stage, p.stageName?.replace(/ · 待审核$/, '')].some(value => value?.normalize('NFKC').replace(/\s+/g, '').toLowerCase() === subject);
+  const stages = { prd: 'confirm_prd', '需求': 'confirm_prd', '设计': 'confirm_design', '网页': 'accept', '页面': 'accept' };
+  return stages[subject] === p.stage || [p.stage, stageNames[p.stage]].some(value => value?.normalize('NFKC').replace(/\s+/g, '').toLowerCase() === subject);
 }
 
 export function statusText({ service, snapshot, changes }) {
@@ -41,8 +47,8 @@ export function statusText({ service, snapshot, changes }) {
     const active = snapshot.projects.filter(p => p.stage !== 'done');
     lines.push(active.length ? '进行中的项目：' : '没有进行中的项目');
     for (const p of active) {
-      const state = p.error ? `停下了：${p.errorBrief ?? p.error}（负责重试的是${roles[p.retryRole]?.name}）` : p.busy ? `${roles[p.activeRole]?.name}在干活：${p.activity ?? ''}` : p.waitingFor ? `等管理员${p.waitingFor}` : '';
-      lines.push(`- ${label(p)} 阶段「${p.stageName ?? stageNames[p.stage] ?? p.stage}」${state ? `，${state}` : ''}；工作区 workspace/${p.id}/；${p.source}`);
+      const state = p.error ? `停下了：${p.errorBrief ?? p.error}（负责重试的是${roleName(p, p.retryRole)}）` : p.busy ? `${roleName(p, p.activeRole)}在干活：${p.activity ?? ''}` : p.waitingFor ? `等管理员${p.waitingFor}` : '';
+      lines.push(`- ${label(p)} 阶段「${p.stageName ?? stageNames[p.stage] ?? p.stage}」${state ? `，${state}` : ''}；工作区 workspace/${p.id}/；${p.source}${p.package ? `；角色：${(p.roles || []).map(r => `${r.name}(${r.id})`).join('、')}` : ''}`);
     }
     const done = snapshot.projects.filter(p => p.stage === 'done');
     if (done.length) lines.push(`已完成或结束的项目：${done.map(p => `${label(p)}${p.ended ? '（中途结束）' : ''}`).join('、')}`);
@@ -72,7 +78,7 @@ export function buildTools({ supervisor, workbench, changes, deploy, runAgent, r
       reply(statusText({ service: supervisor.status(), snapshot: supervisor.status().running ? await workbench.state() : null, changes })))),
 
     tool('ask_colleague', '找某个 AI 同事要上下文：让它只读这个项目的文件，回答你的问题。答案只回给你，不发到群里。', {
-      role: ROLE.describe('product 产品经理 / designer 设计 / developer 程序员'),
+      role: ROLE.describe('项目当前团队的角色 ID，以 team_status 返回的角色为准'),
       project: z.number().int().describe('项目编号，比如 3'),
       question: z.string().min(1).max(1000),
     }, guard(async ({ role, project, question }) => {
@@ -102,7 +108,7 @@ export function buildTools({ supervisor, workbench, changes, deploy, runAgent, r
       return reply(`已代管理员对${roleName(p, role)}说：“${text}”。${what}。`);
     })),
 
-    tool('press_button', '代管理员点关口的确认或打回。只接受最新完整的明确指令，如“确认 #3 设计”“打回 #3 网页”“验收通过 #3”。多个项目等确认时必须带项目编号；admin_words 不可截取片段。', {
+    tool('press_button', '代管理员点当前项目关口的确认或打回。最新完整原话应明确写项目编号和当前节点名称或 ID，如“确认 #3 确认技术方案”；仅一个关口待确认时可省略编号。admin_words 不可截取片段。', {
       project: z.number().int(),
       action: z.enum(['confirm', 'reject']),
       admin_words: z.string().min(1).describe('管理员最新一条消息的完整原话，不可截取或改写'),
@@ -112,16 +118,16 @@ export function buildTools({ supervisor, workbench, changes, deploy, runAgent, r
       const consentIndex = originals.length - 1;
       if (!words || [...words].length < 2 || originals.at(-1)?.trim() !== words) return fail('管理员这次没说过这句话，不能代点。必须引用最新一条完整原话。');
       const consent = gateConsent(words);
-      if (!consent || consent.action !== action) return fail('这句话没有明确授权这个动作，不能代点。请管理员点正式卡片，或发“确认 #3 设计”“打回 #3 网页”这样的完整指令。');
+      if (!consent || consent.action !== action) return fail('这句话没有明确授权这个动作，不能代点。请管理员点正式卡片，或发“确认 #3 当前关口名称”这样的完整指令。');
       const snapshot = await workbench.state();
       if (!snapshot) return fail('团队服务没在运行，读不到项目');
       const p = snapshot.projects.find(x => x.number === project);
       if (!p) return fail(`没有 #${project} 这个项目`);
-      const decision = p.package ? p.approval : p.stage;
       const role = p.package ? p.stageType === 'gate' && !p.questions && p.cardRole : gateRole(p.stage);
-      if (!role || p.busy || p.error || !p.cardId) return fail(`${label(p)} 现在在「${p.stageName ?? stageNames[p.stage] ?? p.stage}」，不在等人确认的关口，没有按钮可点`);
-      if ((consent.project !== null && consent.project !== project) || (consent.stage && consent.stage !== decision)) return fail('原话指定的项目或关口与要点的按钮不一致，不能代点。');
-      const eligible = snapshot.projects.filter(x => (x.package ? x.stageType === 'gate' && !x.questions : gateRole(x.stage)) && !x.busy && !x.error && x.cardId && (!consent.stage || (x.package ? x.approval : x.stage) === consent.stage));
+      if (!role || p.package && !p.roles?.some(r => r.id === role) || p.busy || p.error || !p.cardId) return fail(`${label(p)} 现在在「${p.stageName ?? stageNames[p.stage] ?? p.stage}」，不在等人确认的关口，没有按钮可点`);
+      if ((consent.project !== null && consent.project !== project) || !matchesGate(p, consent.subject)) return fail('原话指定的项目或关口与要点的按钮不一致，不能代点。');
+      if (p.currentActions && !p.currentActions.includes(action)) return fail('当前关口没有这个操作按钮，不能代点。');
+      const eligible = snapshot.projects.filter(x => (x.package ? x.stageType === 'gate' && !x.questions : gateRole(x.stage)) && !x.busy && !x.error && x.cardId && matchesGate(x, consent.subject) && (!x.currentActions || x.currentActions.includes(action)));
       if (consent.project === null && eligible.length !== 1) return fail('有多个项目等确认，请管理员在指令中写明项目编号，不能代选。');
       if (adminWords() !== originals || originals.length - 1 !== consentIndex || originals.at(-1)?.trim() !== words) return fail('管理员的指令已经更新，不能再按之前的话代点。');
       const used = usedConsents.get(originals) ?? new Set();
@@ -141,7 +147,7 @@ export function buildTools({ supervisor, workbench, changes, deploy, runAgent, r
       why: z.string().min(1).max(500).describe('为什么改、管理员的要求是什么'),
     }, guard(async ({ title, why }) => reply(await deploy.submit({ title, why })))),
 
-    tool('restart_team', '重启团队服务（3 个 AI 同事所在的进程）。有项目在干活时不重启。', {
+    tool('restart_team', '重启当前团队服务。有项目在干活时不重启。', {
       reason: z.string().min(1).max(200),
     }, guard(async () => {
       const r = await deploy.restart();

@@ -148,6 +148,7 @@ test('团队服务没在运行时的现状卡：读不到项目，带重启按�
   assert.match(text(card), /"action":"restart"/);
   assert.equal(serviceLine({ running: true, healthy: false }), '⏳ 团队服务在启动，还没连上飞书');
   assert.match(projectLine({ number: 2, name: '**粗体**名字', stage: 'clarifying' }), /#2 粗体名字\*\* · 澄清需求/);
+  assert.match(projectLine({ number: 7, name: '投研', stage: 'research', stageName: '专家协作研究', busy: true, activeRole: 'lead', roles: [{ id: 'lead', name: 'AI 研究主理人' }] }), /AI 研究主理人/);
 });
 
 test('管理员机器人只听管理员、只在私聊：别人私聊回“我只听管理员的”，群消息不理，按钮只认管理员', async () => {

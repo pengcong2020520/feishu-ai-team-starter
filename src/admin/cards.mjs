@@ -20,6 +20,7 @@ export const since = (iso, now = Date.now()) => {
 };
 const exitText = exit => exit?.code !== null && exit?.code !== undefined ? `退出码 ${exit.code}` : exit?.signal ? '被系统停下了' : '退出原因不明';
 const projectTitle = p => `#${p.number} ${plain(p.name, 40)}`;
+const projectRole = (p, id) => p.roles?.find(r => r.id === id)?.name || roles[id]?.name || '负责的同事';
 
 export function serviceLine(service, now = Date.now()) {
   if (service.healthy) { const duration = since(service.startedAt, now); return `✅ 团队服务在运行（${duration === '刚刚' ? '刚刚启动' : `已运行 ${duration}`}）`; }
@@ -30,7 +31,7 @@ export function serviceLine(service, now = Date.now()) {
 export function projectLine(p, now = Date.now()) {
   const stage = p.stageName ?? stageNames[p.stage] ?? p.stage;
   if (p.waitingFor === '重试') return `**${projectTitle(p)}** · ${stage} · ⚠️ 停下了：${plain(p.errorBrief ?? p.error, 80)}`;
-  if (p.busy) return `**${projectTitle(p)}** · ${stage} · ${roles[p.activeRole]?.name ?? '有同事'}${p.activity ? `：${plain(p.activity, 40)}` : '在干活'}`;
+  if (p.busy) return `**${projectTitle(p)}** · ${stage} · ${projectRole(p, p.activeRole)}${p.activity ? `：${plain(p.activity, 40)}` : '在干活'}`;
   if (p.waitingFor) { const duration = p.stageAt && since(p.stageAt, now); return `**${projectTitle(p)}** · 等你${p.waitingFor}${duration ? `（${duration === '刚刚' ? duration : `已等 ${duration}`}）` : ''}`; }
   return `**${projectTitle(p)}** · ${stage}`;
 }
@@ -50,7 +51,7 @@ export function statusCard({ service, snapshot, now = Date.now(), cardId }) {
 }
 
 export function stuckCard({ p, cardId }) {
-  const who = roles[p.retryRole]?.name ?? '负责的同事';
+  const who = projectRole(p, p.retryRole);
   return card('有项目停下了', [
     line(`**${projectTitle(p)}** 在「${p.stageName ?? stageNames[p.stage] ?? p.stage}」停下了：${plain(p.errorBrief ?? p.error)}`),
     grey(`点“接着做”，${who}会再做一次这一步，群里会显示“${ADMIN_NAME}代你：重试”。点“看看原因”，我去查日志和文件，只查不改，要稍等一会儿。`),

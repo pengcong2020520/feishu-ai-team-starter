@@ -11,6 +11,7 @@ import { stewardActivity } from './steward.mjs';
 export const NO_MODEL = '模型没配好，我现在只能做这几件：发“状态”看团队现状，发“重启”重启团队服务，发“撤销”撤销上一次改动，发“停下”让我停止正在做的事。项目停下或团队服务出问题时，我会私聊提醒你。';
 const toast = (content, type = 'info') => ({ toast: { type, content } });
 const name = p => `#${p.number} ${p.name}`;
+const roleName = (p, id) => p?.roles?.find(r => r.id === id)?.name ?? roles[id]?.name ?? '负责的同事';
 
 export function createAssistant({ root, bot, supervisor, workbench, steward = null, deploy = null, changes = null, teamLab = null, journal = null, logger = console, now = () => Date.now() }) {
   // 发过的提醒记在 data/admin/alerts.json：同一个问题只报一次，管理服务重启后也不重报
@@ -99,7 +100,7 @@ export function createAssistant({ root, bot, supervisor, workbench, steward = nu
     }
   };
   const diagnosePrompt = p => [
-    `管理员想知道「#${p.number} ${p.name}」为什么在「${p.stageName ?? stageNames[p.stage] ?? p.stage}」停下了（负责的是${roles[p.retryRole]?.name ?? '某个同事'}，记下的原因：${p.error}）。`,
+    `管理员想知道「#${p.number} ${p.name}」为什么在「${p.stageName ?? stageNames[p.stage] ?? p.stage}」停下了（负责的是${roleName(p,p.retryRole)}，记下的原因：${p.error}）。`,
     `去看 data/service.log 里相关的报错、data/state.json 里这个项目的记录、workspace/${p.id}/ 里的文件，需要的话问负责的同事。`,
     '只查不改：不要代为重试，不要交改动。回复分三段：查到的事实、推断的原因（写明是推断）、建议下一步（比如点“接着做”、改哪里）。',
   ].join('\n');
@@ -126,7 +127,7 @@ export function createAssistant({ root, bot, supervisor, workbench, steward = nu
     } finally { restarting = false; }
   };
 
-  const busyText = busy => `${busy.map(p => `${name(p)}（${roles[p.activeRole]?.name ?? '有同事'}在${p.stageName ?? stageNames[p.stage] ?? p.stage}）`).join('、')}正在干活，现在重启会打断它。等这一步做完再发“重启”。`;
+  const busyText = busy => `${busy.map(p => `${name(p)}（${roleName(p,p.activeRole)}在${p.stageName ?? stageNames[p.stage] ?? p.stage}）`).join('、')}正在干活，现在重启会打断它。等这一步做完再发“重启”。`;
 
   return {
     serviceDown,
@@ -226,7 +227,7 @@ export function createAssistant({ root, bot, supervisor, workbench, steward = nu
       if (value.action === 'ignore') {
         void (async () => {
           const p = (await workbench.state())?.projects.find(x => x.id === a.projectId);
-          const who = roles[p?.retryRole]?.name ?? '负责的同事';
+          const who = roleName(p,p?.retryRole);
           const where = p?.chatId?.startsWith('web:') ? `在工作台对 ${who}发“重试”` : `在群里 @${who} 发“重试”`;
           await patch(messageId, closedCard('有项目停下了', `✓ 先不管 ${p ? name(p) : '这个项目'}了。之后想接着做，${where}。`));
         })().catch(error => logger.error(`收起提醒出错：${error.message}`));
@@ -240,7 +241,7 @@ export function createAssistant({ root, bot, supervisor, workbench, steward = nu
             return;
           }
           await workbench.message({ chatId: p.chatId, role: p.retryRole, text: '重试', via: 'admin' });
-          await patch(messageId, closedCard('有项目停下了', `✓ 已让 ${roles[p.retryRole]?.name ?? '负责的同事'}接着做 ${name(p)}「${p.stageName ?? stageNames[p.stage] ?? p.stage}」，到${p.chatId?.startsWith('web:') ? '工作台' : '飞书群'}看进度卡。`));
+          await patch(messageId, closedCard('有项目停下了', `✓ 已让 ${roleName(p,p.retryRole)}接着做 ${name(p)}「${p.stageName ?? stageNames[p.stage] ?? p.stage}」，到${p.chatId?.startsWith('web:') ? '工作台' : '飞书群'}看进度卡。`));
         })().catch(async error => {
           a.closed = false;
           save();

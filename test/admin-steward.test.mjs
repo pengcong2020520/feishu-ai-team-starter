@@ -244,6 +244,25 @@ test('一条管理员指令只能代点一次，读取项目期间的新指令�
   assert.equal(rig.calls.action.length, 0);
 });
 
+test('管理员按团队包当前节点名称或 ID 代点，不匹配旧网页关口或不存在的按钮', async () => {
+  const project = { id: 'investment', number: 7, name: '中国神华研究', package: { id: 'guanlan' },
+    roles: [{ id: 'lead', name: 'AI 研究主理人' }, { id: 'analyst', name: 'AI 公司研究员' }],
+    stage: 'confirm-thesis', stageName: '确认研究结论', stageType: 'gate', cardRole: 'lead', cardId: 'card-7',
+    chatId: 'oc-investment', currentActions: ['confirm'], busy: false, source: '飞书项目群' };
+  const words = ['确认 #7 确认研究结论'];
+  const { tools, calls } = toolRig(words, { projects: [project] });
+  assert.match(out(await tools.team_status.handler({})), /AI 研究主理人\(lead\)/);
+  assert.match(out(await tools.press_button.handler({ project: 7, action: 'confirm', admin_words: words.at(-1) })), /确认「确认研究结论」/);
+  assert.equal(calls.action[0].role, 'lead');
+  words.push('打回 #7 confirm-thesis');
+  assert.equal((await tools.press_button.handler({ project: 7, action: 'reject', admin_words: words.at(-1) })).isError, true);
+  words.push('确认 #7 设计');
+  assert.equal((await tools.press_button.handler({ project: 7, action: 'confirm', admin_words: words.at(-1) })).isError, true);
+  words.push('确认 #7 confirm-thesis');
+  assert.equal((await tools.press_button.handler({ project: 7, action: 'confirm', admin_words: words.at(-1) })).isError, undefined);
+  assert.equal(calls.action.length, 2);
+});
+
 test('同事工具按编排返回逐一告诉管理员', async () => {
   const responses = [
     [{ queued: true }, '它正在干活，这句话先记下了，这一步做完再回'],

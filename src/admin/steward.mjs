@@ -65,15 +65,15 @@ export async function stewardPermission(root, tool, input = {}, readOnly = false
 
 export function stewardActivity({ tool, input = {} }, root) {
   const rel = value => { const text = String(value ?? ''); return (path.isAbsolute(text) ? path.relative(root, text) : text).replace(/[*`<>\[\]]/g, ''); };
-  const names = { product: 'AI 产品经理', designer: 'AI 设计', developer: 'AI 程序员' };
+  const colleague = input.project ? `项目 #${input.project} 的同事` : '同事';
   switch (tool) {
     case 'Read': return `📖 在看 ${rel(input.file_path)}`;
     case 'Glob': return '🔍 在找文件';
     case 'Grep': return '🔍 在搜仓库';
     case 'Write': case 'Edit': return `✏️ 在改 ${rel(input.file_path).replace(`${WORK_DIR}/`, '')}`;
     case 'mcp__admin__team_status': return '📋 在看团队现状';
-    case 'mcp__admin__ask_colleague': return `💬 在问${names[input.role] ?? '同事'}`;
-    case 'mcp__admin__tell_colleague': return `📨 在代你给${names[input.role] ?? '同事'}发话`;
+    case 'mcp__admin__ask_colleague': return `💬 在问${colleague}`;
+    case 'mcp__admin__tell_colleague': return `📨 在代你给${colleague}发话`;
     case 'mcp__admin__press_button': return '👆 在代你点按钮';
     case 'mcp__admin__submit_change': return '🧪 在检查、测试改动';
     case 'mcp__admin__restart_team': return '🔄 在重启团队服务';
