@@ -103,6 +103,7 @@
       "id": "tasks",
       "name": "拆解任务",
       "type": "task",
+      "execution": "pi",
       "role": "architect",
       "skills": [
         "task-breakdown"
@@ -134,6 +135,7 @@
       "id": "review",
       "name": "架构复核",
       "type": "task",
+      "execution": "pi",
       "role": "architect",
       "skills": [
         "architecture-review"

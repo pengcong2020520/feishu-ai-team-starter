@@ -22,6 +22,7 @@ export const manifestSchema = z.object({
 }).strict();
 const task = {
   role: identifier, skills: list(identifier), prompt: text, outputs: list(identifier),
+  execution: z.enum(['sdk', 'pi']).default('sdk'),
   timeoutMinutes: z.number().int().min(1).max(30).default(10), freshSession: z.boolean().default(false),
   validator: z.enum(['files', 'web-clarify', 'web-prd', 'web-design', 'web-site', 'web-walkthrough', 'app-verification', 'app-deployment']).default('files'),
 };
@@ -84,6 +85,13 @@ export function validateDefinition(manifest, workflow) {
     if (t.role !== w.coordinator && !w.relations.some(x => x.from === w.coordinator && x.to === t.role && x.kind === 'dispatch')) throw Error(`协调者未获授权调度 ${t.role}`);
     for (const s of t.skills) if (!r.skills.includes(s)) throw Error(`任务引用角色未获授权的技能 ${s}`);
     for (const id of t.outputs) { const a = artifacts.get(id); if (!a || !r.write.some(d => within(d, a.path))) throw Error(`任务产物 ${id} 不在角色写入范围`); }
+    if (t.execution === 'pi') {
+      const lightTools = new Set(['Read', 'Write', 'Edit', 'Glob', 'Skill']);
+      if (!r.tools.includes('Read') || !r.tools.includes('Write')) throw Error('Pi 文本任务角色必须具有 Read 和 Write 权限');
+      if (t.skills.some(id => skills.get(id).tools.some(tool => !lightTools.has(tool)))) throw Error('Pi 文本任务的技能不能要求网络、计算或执行工具');
+      if (t.outputs.some(id => !['markdown', 'text', 'json'].includes(artifacts.get(id).format) || !/\.(md|txt|csv|json)$/.test(artifacts.get(id).path))) throw Error('Pi 文本任务只能交付 .md、.txt、.csv 或 .json');
+      if (['app-verification', 'app-deployment', 'web-site'].includes(t.validator)) throw Error('测试、部署或网页构建节点不能声明 Pi 文本执行');
+    }
   };
   const ids = w.nodes.map(n => n.id), edges = new Map();
   for (const n of w.nodes) {

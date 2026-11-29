@@ -87,7 +87,7 @@ flowchart LR
 
 准备 Node.js 24+、Git、可创建应用的飞书账号，以及支持工具调用和结构化输出的 Anthropic 兼容模型接口。服务可部署在本地 macOS / Linux 或 Linux 服务器。
 
-团队包的群消息路由、普通问答、只读独立审核和项目档案整理使用 Pi 轻量内核。问答按角色权限只读本项目文件与 Wiki；审核必须实际读取全部受检交付。Pi 失败时回退 Agent SDK。写交付和需要 Skill 的任务继续使用 Agent SDK。`MODEL_FAST_NAME` 可指定快模型；`MODEL_PI_API` 可选 `anthropic-messages`、`openai-completions`、`openai-responses`，并可单独指定 `MODEL_PI_BASE_URL`、`MODEL_PI_API_KEY`。遇到接口兼容问题可分别设 `PI_ROUTE_RUNTIME=sdk`、`PI_CHAT_RUNTIME=sdk`、`PI_REVIEW_RUNTIME=sdk`。Pi 的自定义模型未配置价格时只统计实际 token，不显示虚构费用。
+团队包的群消息路由、普通问答、只读独立审核和项目档案整理使用 Pi 轻量内核。问答按角色权限只读本项目文件与 Wiki；审核必须实际读取全部受检交付。Pi 失败时回退 Agent SDK。团队包可对纯文本任务显式声明 `execution: "pi"`，Pi 会加载本任务 Skill 并只写声明的交付文件；代码实现、测试和部署继续使用 Agent SDK。`MODEL_FAST_NAME` 可指定快模型；`MODEL_PI_API` 可选 `anthropic-messages`、`openai-completions`、`openai-responses`，并可单独指定 `MODEL_PI_BASE_URL`、`MODEL_PI_API_KEY`。遇到接口兼容问题可分别设 `PI_ROUTE_RUNTIME=sdk`、`PI_CHAT_RUNTIME=sdk`、`PI_REVIEW_RUNTIME=sdk`、`PI_ARCHIVE_RUNTIME=sdk`。Pi 的自定义模型未配置价格时只统计实际 token，不显示虚构费用。
 
 执行通道彼此独立：正式任务默认 3 并发，Pi 路由与问答默认 16 并发，管理员保留 1 个专用名额。可用 `AGENT_CONCURRENCY` 和 `FAST_CONCURRENCY` 分别调整前两者；Pi 回退 SDK 时先释放快车道名额。
 

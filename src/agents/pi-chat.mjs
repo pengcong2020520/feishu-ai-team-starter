@@ -33,7 +33,7 @@ export async function piChatTools({ root, projectDir, definition, maxCalls = 12,
   const checked = async relative => {
     if (typeof relative !== 'string' || !relative || path.isAbsolute(relative) || relative.split(/[\\/]/).includes('..')) throw Error('项目路径无效');
     const target = await realpath(path.join(base, relative));
-    if (!inside(base, target) || !definition.read.some(dir => inside(path.join(base, dir), target))) throw Error('该角色不能读取此路径');
+    if (!inside(base, target) || !definition.read.some(dir => inside(path.resolve(base, dir), target))) throw Error('该角色不能读取此路径');
     return target;
   };
   const limited = fn => async (...args) => {
