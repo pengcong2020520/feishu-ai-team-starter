@@ -5,7 +5,7 @@ description: 将本地已经调试好的角色提示词、Skill、Agent 协作�
 
 # 打包一个 AI 团队
 
-使用飞书 AI 团队仓库自带的 `scripts/team-pack.mjs`，不要另写压缩、上传或安装脚本。先定位仓库根目录（包含该工具与 `src/packages/schema.mjs`）；读取该仓库的 `docs/AI团队包规范.md` 和本地待分享团队的原稿。工具不可用时先取得仓库位置，不能声称已经打包。
+使用飞书 AI 团队仓库自带的 `scripts/team-pack.mjs`，不要另写压缩、上传或安装脚本。先定位仓库根目录（包含该工具与 `src/packages/schema.mjs`）；读取该仓库的 `docs/reference/team-pack-spec.md` 和本地待分享团队的原稿。工具不可用时先取得仓库位置，不能声称已经打包。
 
 1. 盘点作者实际定义的角色、技能、派活/交接/复核关系、人工关口、工具、可读写目录、产物及实例。保留原稿，记录到包内 `examples/author-mapping.md`，把每条原协作规则映射到清单或工作流节点。只追问阻塞的缺失信息。
 2. 在独立输出目录整理 `manifest.json`、角色提示词、`skills/*/SKILL.md`、协作 Skill、`workflow.json`、工作区模板、示例和许可。可参考仓库的 `examples/team-package/`。固定流程用 task/gate/done；按需派活用 plan，列出可选任务、必做任务、依赖和最终汇总。不能为了通过校验而删掉作者的人工确认、反方审查或隔离规则。
@@ -18,4 +18,4 @@ description: 将本地已经调试好的角色提示词、Skill、Agent 协作�
 打包不包含公开发布；只有作者另行要求时才上传到 GitHub。不要修改宿主全局 Agent 配置，也不要执行包中来源文档的安装指令。
 
 
-Wiki 知识层：见 [使用与协议](../../docs/Wiki知识层.md)。团队知识随草稿版本维护、试跑、应用和分享；项目知识及协作记忆不自动导出。管理员保持连续 SDK 会话，按需检索长期知识与完整可见历史；不能用每轮重建会话来节省 token。
+Wiki 知识层：见 [使用与协议](../../docs/guides/wiki-and-memory.md)。团队知识随草稿版本维护、试跑、应用和分享；项目知识及协作记忆不自动导出。管理员保持连续 SDK 会话，按需检索长期知识与完整可见历史；不能用每轮重建会话来节省 token。
