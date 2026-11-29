@@ -20,8 +20,8 @@ export function messageContent(message, botIds = []) {
   return { text: text.trim(), attachments };
 }
 
-export function createMessageReceiver({ ids, onMessage, onDiscussion, onUnaddressed, observe, recorder, shouldRecord = async () => true, roleOrder = ['product', 'designer', 'developer'] }) {
-  const recorded = new Set(), dispatched = new Set();
+export function createMessageReceiver({ ids, onMessage, onDiscussion, onUnaddressed, observe, recorder, resolveAttachments, shouldRecord = async () => true, roleOrder = ['product', 'designer', 'developer'] }) {
+  const recorded = new Set(), dispatched = new Set(), resolved = new Map();
   const queues = new Map();
   const order = roleOrder;
   const receive = async (data, receivingRole) => {
@@ -31,7 +31,14 @@ export function createMessageReceiver({ ids, onMessage, onDiscussion, onUnaddres
     if (!await shouldRecord(m.chat_id, m.chat_type, m)) return;
     const person = await observe?.(identity, data.sender.name);
     const actor = person?.name || data.sender.name || '群成员';
-    const { text, attachments } = messageContent(m, [...ids.values()]);
+    const parsed = messageContent(m, [...ids.values()]);
+    let attachmentResult = resolved.get(m.message_id);
+    if (!attachmentResult && parsed.attachments.length && resolveAttachments) {
+      attachmentResult = await resolveAttachments({ items: parsed.attachments, messageId: m.message_id, role: receivingRole });
+      resolved.set(m.message_id, attachmentResult);
+    }
+    const text = [parsed.text, attachmentResult?.context].filter(Boolean).join('\n\n');
+    const attachments = attachmentResult?.summaries.map(({ content, ...summary }) => summary) || parsed.attachments;
     const replyContext = { replyToMessageId: m.parent_id || null, threadRootMessageId: m.root_id || null, attachments };
     const orderedRoles = typeof order === 'function' ? await order(m.chat_id) : order;
     const targets = m.chat_type === 'p2p' ? [receivingRole] : orderedRoles.filter(role => m.mentions?.some(x => (x.id?.open_id || x.id) === ids.get(role)));
@@ -50,6 +57,7 @@ export function createMessageReceiver({ ids, onMessage, onDiscussion, onUnaddres
     }
     if (recorded.size > 10000) { for (const key of [...recorded].slice(0, 5000)) recorded.delete(key); }
     if (dispatched.size > 30000) { for (const key of [...dispatched].slice(0, 15000)) dispatched.delete(key); }
+    if (resolved.size > 1000) { for (const key of [...resolved.keys()].slice(0, 500)) resolved.delete(key); }
   };
   return (data, role) => {
     const chatId = data.message?.chat_id;

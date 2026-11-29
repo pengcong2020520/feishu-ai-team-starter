@@ -119,6 +119,8 @@ node scripts/team-pack.mjs bots newtype-editorial
 
 并发名额按任务类型分区：正式任务默认 3 (`AGENT_CONCURRENCY`)，Pi 路由和普通项目问答默认 16 (`FAST_CONCURRENCY`)，管理员专属 1。三条队列各自跨进程协调；轻量任务不占正式任务名额。Pi 问答失败转 SDK 时释放快车道，再排正式任务名额。
 
+入站附件按原飞书消息 ID 和资源 key 下载，同消息多机器人接收时只提取一次。支持文字型 PDF、XLSX、CSV、文本和视觉模型能识别的 PNG/JPEG/WebP；提取结果及失败状态与原话一起存入项目讨论。上限为单条消息 3 个附件、每个 8 MB，抽取内容会限长并标注截断。图片需另配 `MODEL_VISION_NAME`；未配置、供应商不支持图片或下载失败时，状态为未读，不允许 Agent 声称已看过。此能力不替代公开资料的 read_pdf 工具；扫描版 PDF 仍需 OCR。
+
 ## 作者验收
 
 使用 [team-packager Skill](../skills/team-packager/SKILL.md) 保留原规则映射、声明导出范围、校验、导出并重新导入。验收报告分开记录结构检查、替身编排、真实 SDK、真实飞书；任何一层都不替代其他层。安装成功不能声称机器人已扫码、多人权限已在真人账号上验证或研究结论已核实。
