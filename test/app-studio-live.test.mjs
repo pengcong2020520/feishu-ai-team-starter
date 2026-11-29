@@ -1,15 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, cp, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, cp, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { installPackage } from '../src/packages/store.mjs';
 import { createPackageEngine } from '../src/packages/engine.mjs';
 import { createRecorder } from '../src/workbench/recorder.mjs';
-import { applicationView, deployApplication, docker, verifyApplication } from '../src/packages/app-runner.mjs';
+import { applicationView, containerUser, deployApplication, docker, verifyApplication } from '../src/packages/app-runner.mjs';
 import { loadPackage } from '../src/packages/store.mjs';
 
 const live = process.env.RUN_APP_LIVE === '1';
 const put = async (root, file, value) => { const dest = path.join(root, file); await mkdir(path.dirname(dest), { recursive: true }); await writeFile(dest, value); };
+
+test('容器固定映射非 root 本机用户，拒绝无效 UID', () => {
+  assert.equal(containerUser(501, 20), '501:20');
+  assert.throws(() => containerUser(0, 0), /非 root/);
+  assert.throws(() => containerUser(-1, -1), /UID/);
+});
 
 test('五角色完整应用流程、HTTP、持久化与故障回滚', { skip: !live, timeout: 300_000 }, async () => {
   const root = await mkdtemp(path.join(process.cwd(), 'data/app-live-'));
@@ -47,6 +53,8 @@ test('五角色完整应用流程、HTTP、持久化与故障回滚', { skip: !l
     const directory = path.join(root, 'workspace', p.id);
     const app = await applicationView(directory); assert.equal(app?.status, 'running');
     container = JSON.parse(await readFile(path.join(directory, '.app-releases/current.json'), 'utf8')).container;
+    const firstData = JSON.parse(await readFile(path.join(directory, '.app-releases/current.json'), 'utf8')).data;
+    assert.equal((await stat(firstData)).mode & 0o777, 0o700);
     const invalid = await fetch(app.url + '/api/registrations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name":""}' });
     assert.equal(invalid.status, 400);
     const submitted = await fetch(app.url + '/api/registrations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name":"验收用户"}' });
@@ -56,6 +64,8 @@ test('五角色完整应用流程、HTTP、持久化与故障回滚', { skip: !l
     await writeFile(serverFile, original + '\n// new release\n');
     await deployApplication(source, directory);
     container = JSON.parse(await readFile(path.join(directory, '.app-releases/current.json'), 'utf8')).container;
+    const secondData = JSON.parse(await readFile(path.join(directory, '.app-releases/current.json'), 'utf8')).data;
+    assert.equal((await stat(path.join(secondData, 'app.sqlite'))).mode & 0o777, 0o600);
     assert.deepEqual((await (await fetch(app.url + '/api/registrations')).json()).items, [{ name: '验收用户' }]);
     await writeFile(serverFile, original.replace("return send(200, { ok: true });", "return send(process.env.NODE_ENV === 'production' ? 503 : 200, { ok: true });") + '\n// failed release\n');
     await assert.rejects(deployApplication(source, directory), /健康检查未通过/);

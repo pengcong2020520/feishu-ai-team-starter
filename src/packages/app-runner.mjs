@@ -7,6 +7,12 @@ import { safeFile } from './store.mjs';
 
 const image = 'node@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54';
 const maxOutput = 16_000;
+// The container uses the owner of the local release files. This works on macOS and Linux
+// bind mounts without granting every host user write access to the database.
+export function containerUser(uid = process.getuid?.(), gid = process.getgid?.()) {
+  if (!Number.isInteger(uid) || !Number.isInteger(gid) || uid < 1 || gid < 1) throw Error('应用容器需要固定的非 root 本机 UID/GID');
+  return `${uid}:${gid}`;
+}
 const migrateScript = "import{DatabaseSync}from'node:sqlite';import{readFileSync,readdirSync}from'node:fs';import path from'node:path';const d=new DatabaseSync(process.env.APP_DB_PATH);const dir=path.dirname(process.env.MIGRATION_PATH);d.exec('CREATE TABLE IF NOT EXISTS __migrations (name TEXT PRIMARY KEY)');for(const name of readdirSync(dir).filter(x=>/^\\d{3}\\.sql$/.test(x)).sort()){if(d.prepare('SELECT 1 FROM __migrations WHERE name=?').get(name))continue;d.exec('BEGIN');try{d.exec(readFileSync(path.join(dir,name),'utf8'));d.prepare('INSERT INTO __migrations(name) VALUES (?)').run(name);d.exec('COMMIT')}catch(e){d.exec('ROLLBACK');throw e}}d.close()";
 export async function docker(args, timeoutMs = 120_000) {
   return await new Promise((resolve, reject) => {
@@ -37,8 +43,8 @@ export async function verifyApplication(pack, directory) {
   const appRoot = app.entry.split('/')[0], appDir = path.resolve(directory, appRoot);
   const sourceHashBefore = await sourceHash(appDir);
   const temp = await mkdtemp(path.join(path.resolve(directory), '.app-check-'));
-  await chmod(temp, 0o777);
-  const common = ['run', '--rm', '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '64', '--memory', '512m', '--cpus', '1', '--user', '65534:65534',
+  await chmod(temp, 0o700);
+  const common = ['run', '--rm', '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '64', '--memory', '512m', '--cpus', '1', '--user', containerUser(),
     '--mount', `type=bind,src=${appDir},dst=/workspace/${appRoot},readonly`, '--mount', `type=bind,src=${temp},dst=/data`, '--tmpfs', '/tmp:rw,noexec,nosuid,size=64m', '-e', 'APP_DB_PATH=/data/app.sqlite', '-e', `MIGRATION_PATH=/workspace/${app.migration}`, '-e', `PORT=${app.port}`, '--workdir', '/workspace', image];
   let migration, tests;
   try {
@@ -88,8 +94,7 @@ export async function deployApplication(pack, directory, { verification } = {}) 
   const before = await sourceHash(source);
   const test = verification || await verifyApplication(pack, directory);
   if (test.status !== 'pass' || test.source !== 'platform-docker' || test.sourceHash !== before) throw Error('应用源码与已通过的迁移和测试回执不一致，请重新验证');
-  const hash = await sourceHash(source);
-  if (hash !== before) throw Error('测试期间应用源码发生变化，请重新测试');
+  const hash = before;
   const base = path.resolve(directory, '.app-releases');
   const currentFile = path.join(base, 'current.json');
   let previous = null; try { previous = JSON.parse(await readFile(currentFile, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -103,7 +108,7 @@ export async function deployApplication(pack, directory, { verification } = {}) 
   const id = randomUUID().slice(0, 12), release = path.join(base, id), snapshot = path.join(release, 'app'), data = path.join(release, 'data');
   await mkdir(release, { recursive: true }); await cp(source, snapshot, { recursive: true }); await chmod(snapshot, 0o755);
   if (await sourceHash(snapshot) !== hash) { await rm(release, { recursive: true, force: true }); throw Error('发布快照与通过测试的源码不一致'); }
-  await mkdir(data, { mode: 0o777 }); await chmod(data, 0o777);
+  await mkdir(data, { mode: 0o700 }); await chmod(data, 0o700);
   const name = `feishu-app-${createHash('sha256').update(path.resolve(directory)).digest('hex').slice(0, 10)}-${id}`;
   let stoppedOld = false, startedNew = false;
   try {
@@ -116,9 +121,9 @@ export async function deployApplication(pack, directory, { verification } = {}) 
       if (!(await lstat(database)).isFile()) throw Error('上一版数据库文件无效');
       const db = new DatabaseSync(database);
       try { await backup(db, path.join(data, 'app.sqlite')); } finally { db.close(); }
-      await chmod(path.join(data, 'app.sqlite'), 0o666);
+      await chmod(path.join(data, 'app.sqlite'), 0o600);
     }
-    const common = ['--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '64', '--memory', '512m', '--cpus', '1', '--user', '65534:65534',
+    const common = ['--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '64', '--memory', '512m', '--cpus', '1', '--user', containerUser(),
       '--mount', `type=bind,src=${snapshot},dst=/workspace/${appRoot},readonly`, '--mount', `type=bind,src=${data},dst=/data`, '--tmpfs', '/tmp:rw,noexec,nosuid,size=64m', '-e', 'APP_DB_PATH=/data/app.sqlite', '-e', `MIGRATION_PATH=/workspace/${app.migration}`, '-e', `PORT=${app.port}`, '--workdir', '/workspace'];
     const migrate = await docker(['run', '--rm', '--network', 'none', ...common, image, 'node', '--input-type=module', '-e', migrateScript], 60_000);
     if (!migrate.ok) throw Error('部署迁移失败：' + migrate.output);
