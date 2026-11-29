@@ -34,6 +34,19 @@ const fake = async args => {
 };
 const press = async (engine, p, action, extra = {}) => engine.action({ chatId: p.chatId, value: { action: `package_${action}`, projectId: p.id, stage: p.stage, cardId: p.cardId }, ...extra });
 
+test('看板复用已校验的包，工作流动作仍重新核对锁定摘要', () => fixture(async root => {
+  const lock = await installPackage('examples/team-package', root);
+  const engine = createPackageEngine({ root, agent: fake });
+  let project = await engine.create({ package: lock, text: '缓存与锁定验证' });
+  project = await engine.waitForIdle(project.id);
+  assert.equal((await engine.snapshot())[0].definition.hash, lock.hash);
+  const workflow = path.join(lock.directory, 'collaboration/workflow.json');
+  await writeFile(workflow, `${await readFile(workflow, 'utf8')}\n`);
+  assert.equal((await engine.snapshot())[0].definition.hash, lock.hash);
+  await assert.rejects(() => press(engine, project, 'confirm'), /团队包内容已变化/);
+  await assert.rejects(() => createPackageEngine({ root, agent: fake }).snapshot(), /团队包内容已变化/);
+}));
+
 test('服务恢复仅接续崩溃前任务，不批准待审、恢复手工停下或反复重启的项目',()=>fixture(async root=>{
  const lock=await installPackage('examples/team-package',root),initial=createPackageEngine({root,agent:fake});
  const created=await initial.create({package:lock,text:'恢复验证'});await initial.waitForIdle(created.id);
