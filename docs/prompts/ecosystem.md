@@ -14,7 +14,7 @@
 
 ## 团队特有准备
 
-- **筑域 1.0**：先安装 Docker（macOS 可用 Colima），确认 Docker daemon 可用；执行 `node scripts/team-pack.mjs install team-packages/app-studio`，再用 `bots app-studio` 连接这支团队自己的五位机器人。Node 24 + SQLite 应用从规格、架构、任务、实现、复核、测试走到本机发布和验收。发布关口始终需要真人确认；工作台和飞书卡片显示真实运行地址。参考[完整应用团队](../完整应用团队方案.md)和 `examples/app-studio-demo/`；本机实测运行 `RUN_APP_LIVE=1 node --test test/app-studio-live.test.mjs`。Docker 不可用或迁移/测试失败时停下，不以文档报告冒充通过。
+- **筑域 1.1**：先安装 Docker（macOS 可用 Colima），确认 Docker daemon 可用；执行 `node scripts/team-pack.mjs install team-packages/app-studio`，再用 `bots app-studio` 连接这支团队自己的五位机器人。Node 24 + SQLite 应用从规格、架构、任务、实现、复核、测试走到本机发布和验收。发布关口始终需要真人确认；工作台和飞书卡片显示真实运行地址。参考[完整应用团队](../完整应用团队方案.md)和 `examples/app-studio-demo/`；本机实测运行 `RUN_APP_LIVE=1 node --test test/app-studio-live.test.mjs`。Docker 不可用或迁移/测试失败时停下，不以文档报告冒充通过。
 - **观澜 2.1**：适配 TradingAgents 固定提交，五角色十六技能，保留 Apache-2.0。默认用免费 Bing RSS 和公开 HTTPS 来源；先检查 `pdftotext`，缺少时安装 Poppler。真实研究核对 `context/source-ledger.jsonl` 中的搜索、PDF 和计算记录。Calculate 是本地运算，不提供实时行情或付费数据。
 - **文枢**：安装器下载固定 Newtype 提交，保留 SUL-1.0 声明；网络失败需恢复安装，不能创建空包冒充成功。文章与归档说明是不同交付物，最终入口应指向文章正文。
 - **第三方团队**：用 `team-pack.mjs install` 安装 `.team.json`、本地目录或固定 40 位提交的 GitHub 包目录链接。需要分享时使用 [team-packager Skill](../../skills/team-packager/SKILL.md)，完成校验、导出和干净目录重新安装，再按用户要求发布。
