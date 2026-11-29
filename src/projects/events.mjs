@@ -34,7 +34,7 @@ export function createMessageReceiver({ ids, onMessage, onDiscussion, onUnaddres
     const parsed = messageContent(m, [...ids.values()]);
     let attachmentResult = resolved.get(m.message_id);
     if (!attachmentResult && parsed.attachments.length && resolveAttachments) {
-      attachmentResult = await resolveAttachments({ items: parsed.attachments, messageId: m.message_id, role: receivingRole });
+      attachmentResult = await resolveAttachments({ items: parsed.attachments, messageId: m.message_id, chatId: m.chat_id, role: receivingRole });
       resolved.set(m.message_id, attachmentResult);
     }
     const text = [parsed.text, attachmentResult?.context].filter(Boolean).join('\n\n');

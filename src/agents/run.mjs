@@ -14,7 +14,7 @@ import { knowledgeServer } from '../knowledge/tools.mjs';
 import { wikiInstructions } from '../knowledge/wiki.mjs';
 import { requestUsage } from './usage.mjs';
 import { atomicJson } from '../packages/store.mjs';
-import { runPiRoute } from './pi-route.mjs';
+import { runPiRoute, piGatewayConfig } from './pi-route.mjs';
 import { runPiChat } from './pi-chat.mjs';
 import { runPiReadOnly } from './pi-review.mjs';
 import { runPiWork } from './pi-work.mjs';
@@ -295,6 +295,7 @@ export async function runAgent(args) {
     const piReview = args.mode === 'review' && args.definition && process.env.PI_REVIEW_RUNTIME !== 'sdk';
     const piArchive = args.mode === 'archive' && args.definition && process.env.PI_ARCHIVE_RUNTIME !== 'sdk';
     const piWork = args.mode === 'work' && args.execution === 'pi' && args.definition;
+    if (piRoute || piChat || piReview || piArchive || piWork) piGatewayConfig(args.env || process.env);
     const capacityArgs = { root: args.runtimeRoot || root, role: args.role, project: path.basename(args.projectDir), signal: queued.signal, onQueued: args.onQueued };
     release = await acquireCapacity({ ...capacityArgs, lane: piRoute || piChat || piReview || piArchive || piWork ? 'fast' : 'work' });
     clearTimeout(queueTimer);
@@ -311,7 +312,14 @@ export async function runAgent(args) {
         : piWork
           ? await runPiWork({ ...args, budgetUsd: remaining, signal: queued.signal })
           : await runPiReadOnly({ ...args, budgetUsd: remaining, signal: queued.signal });
-      if (pi.ok || pi.stopped || pi.timedOut) result = pi;
+      const piCost = budget?.record(args.projectDir, pi.stats || {}) || 0;
+      if (pi.stats) pi.stats.costUsd = piCost;
+      const afterPi = budget?.remaining(args.projectDir);
+      if (pi.ok || pi.stopped || pi.timedOut || pi.limitExceeded || (budget && afterPi <= 0)) {
+        result = budget && afterPi <= 0 && !pi.ok
+          ? { ...pi, error: '本项目模型预算已用完，请调整预算后重试', limitExceeded: true }
+          : pi;
+      }
       else {
         queued.signal.throwIfAborted();
         await release();
@@ -320,13 +328,15 @@ export async function runAgent(args) {
         try {
           release = await acquireCapacity({ ...capacityArgs, lane: 'work' });
         } finally { clearTimeout(fallbackTimer); }
-        result = await execute({ ...args, budgetUsd: remaining });
-        result.stats = combinedStats(pi.stats, result.stats);
+        const sdk = await execute({ ...args, budgetUsd: afterPi });
+        const sdkCost = budget?.record(args.projectDir, sdk.stats || {}) || 0;
+        if (sdk.stats) sdk.stats.costUsd = sdkCost;
+        result = { ...sdk, stats: combinedStats(pi.stats, sdk.stats) };
       }
     } else {
       result = await execute({ ...args, budgetUsd: remaining });
     }
-    if (budget) {
+    if (budget && !(piChat || piReview || piArchive || piWork)) {
       result.stats ||= {};
       result.stats.costUsd = budget.record(args.projectDir, result.stats);
     }

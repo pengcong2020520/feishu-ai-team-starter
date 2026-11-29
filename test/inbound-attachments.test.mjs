@@ -6,6 +6,7 @@ import { boundedResource, extractAttachment, resolveInboundAttachments } from '.
 import { createMessageReceiver } from '../src/projects/events.mjs';
 import { createFeishu } from '../src/feishu.mjs';
 import { describeInboundImage } from '../src/attachments/vision.mjs';
+import { createProjectBudget } from '../src/agents/budget.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -81,5 +82,19 @@ test('vision receives image bytes and uses the fast lane', async () => {
     assert.equal(result, '这是一张表格截图');
     assert.equal(submitted[0].mimeType, 'image/png');
     assert.equal(submitted[0].data, Buffer.from('image').toString('base64'));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('vision usage is charged to its project even when the model fails', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'team-vision-budget-'));
+  const env = { MODEL_VISION_NAME: 'vision', MODEL_BASE_URL: 'https://example.com', MODEL_API_KEY: 'fake', AGENT_PROJECT_BUDGET_USD: '1', MODEL_INPUT_USD_PER_MTOK: '1', MODEL_OUTPUT_USD_PER_MTOK: '2' };
+  const projectDir = path.join(root, 'workspace', 'one');
+  try {
+    await assert.rejects(() => describeInboundImage({ root, projectDir, bytes: Buffer.from('image'), mimeType: 'image/png', env,
+      makeAgent: () => ({ prompt: async () => {}, abort() {}, state: { messages: [{ role: 'assistant', stopReason: 'error', errorMessage: '识图失败', usage: { input: 1000, output: 10 } }] } }),
+    }), /识图失败/);
+    const ledger = createProjectBudget(root, env);
+    assert.ok(ledger.remaining(projectDir) < 1);
+    ledger.close();
   } finally { await rm(root, { recursive: true, force: true }); }
 });

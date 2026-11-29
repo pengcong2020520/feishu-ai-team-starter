@@ -7,6 +7,7 @@ import { projectKnowledge } from '../knowledge/wiki.mjs';
 import { retrieve } from '../knowledge/tools.mjs';
 import { conversationStyle } from '../presentation.mjs';
 import { budgetRates } from './budget.mjs';
+import { piTurnGuard } from './pi-guard.mjs';
 
 const inside = (parent, child) => {
   const relative = path.relative(parent, child);
@@ -77,7 +78,7 @@ export async function runPiChat({ prompt, outputSchema, projectDir, runtimeRoot,
   const started = Date.now();
   const stats = { turns: 0, durationMs: 0, inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 };
   if (!definition || typeof prompt !== 'string' || prompt.length > 30000) return { ok: false, error: '聊天上下文过长或角色信息缺失', stats };
-  let agent, timer;
+  let agent, timer, guard;
   try {
     const rates = budgetRates(env);
     if (budgetUsd && rates && ((prompt.length * 2 + 12000) * rates.input + 2048 * rates.output) / 1_000_000 > budgetUsd) throw Error('本项目剩余预算不足以完成 Pi 聊天');
@@ -90,26 +91,23 @@ export async function runPiChat({ prompt, outputSchema, projectDir, runtimeRoot,
       initialState: { model, tools, systemPrompt: `${shared}\n\n${definition.promptText}\n\n本次是群聊只读讨论。你可以按需读取本项目文件和 Wiki；不能修改文件、批准关口或自行开工。最近群聊由平台提供，先回答当下问题；项目知识未知时先查证，不自行扩充用户画像或业务事实。只输出一个 JSON 对象：reply 为发给用户的回复，proposal 为 action/detail；提议仅供平台复核和生成确认卡。\n\n${conversationStyle}` },
       streamFn: models.streamSimple.bind(models),
     });
+    guard = piTurnGuard(agent, stats, { mode: 'chat', budgetUsd, env });
     const deadline = new Promise((_, reject) => { timer = setTimeout(() => { agent.abort(); reject(Error('Pi 聊天超时')); }, timeoutMs); });
     await Promise.race([agent.prompt(`${prompt}\n\n只输出符合此 JSON Schema 的对象：${JSON.stringify(outputSchema)}`), deadline]);
+    guard.collect();
+    if (guard.reason) throw Error(guard.reason);
     const replies = agent.state.messages.filter(message => message.role === 'assistant');
-    for (const reply of replies) {
-      stats.turns++;
-      stats.inputTokens += reply.usage?.input || 0;
-      stats.outputTokens += reply.usage?.output || 0;
-      stats.cacheReadInputTokens += reply.usage?.cacheRead || 0;
-      stats.cacheCreationInputTokens += reply.usage?.cacheWrite || 0;
-      stats.costUsd = (stats.costUsd || 0) + (reply.usage?.cost?.total || 0);
-    }
     const reply = replies.at(-1);
     if (!reply || reply.stopReason !== 'stop') throw Error(reply?.errorMessage || 'Pi 聊天未完成');
     const text = reply.content.filter(block => block.type === 'text').map(block => block.text).join('');
     const structured = parsePiChat(text);
     return { ok: true, text: structured.reply, structured, sessionId: null, stats };
   } catch (error) {
-    return { ok: false, text: '', error: error.message, sessionId: null, stats };
+    guard?.collect();
+    return { ok: false, text: '', error: error.message, sessionId: null, limitExceeded: Boolean(guard?.reason), stats };
   } finally {
     clearTimeout(timer);
+    guard?.collect(); guard?.close();
     stats.durationMs = Date.now() - started;
   }
 }
