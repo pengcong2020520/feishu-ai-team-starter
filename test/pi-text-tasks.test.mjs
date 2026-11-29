@@ -6,6 +6,8 @@ import path from 'node:path';
 import { piWorkTools, runPiWork } from '../src/agents/pi-work.mjs';
 import { loadPackage } from '../src/packages/store.mjs';
 import { validateDefinition } from '../src/packages/schema.mjs';
+import { runAgent } from '../src/agents/run.mjs';
+import { acquireCapacity } from '../src/agents/capacity.mjs';
 
 async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), 'pi-text-'));
@@ -53,6 +55,22 @@ test('Pi text tools reject symlink writes outside the project', async () => {
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('user stop and timeout do not become SDK fallback candidates', async () => {
+  const { root, projectDir, definition } = await fixture();
+  const common = { runtimeRoot: root, projectDir, definition, taskSkills: ['proof'], taskOutputs: ['report/result.md'], prompt: '校对报告', env: { MODEL_PI_BASE_URL: 'https://example.com/v1', MODEL_PI_API_KEY: 'test', MODEL_NAME: 'quick' } };
+  try {
+    const control = {};
+    const stopped = await runPiWork({ ...common, control, makeAgent: () => ({
+      abort() { this.reject?.(Error('aborted')); },
+      prompt() { return new Promise((_, reject) => { this.reject = reject; setImmediate(() => control.stop()); }); },
+    }) });
+    assert.equal(stopped.stopped, true);
+    assert.equal(stopped.ok, false);
+    const timedOut = await runPiWork({ ...common, timeoutMs: 5, makeAgent: () => ({ abort() {}, prompt: async () => new Promise(() => {}) }) });
+    assert.equal(timedOut.timedOut, true);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('app studio declares Pi only for text task breakdown and architecture review', async () => {
   const pack = await loadPackage(path.join(process.cwd(), 'team-packages/app-studio'));
   const pi = pack.workflow.nodes.filter(n => n.execution === 'pi').map(n => n.id);
@@ -61,4 +79,17 @@ test('app studio declares Pi only for text task breakdown and architecture revie
   const wrong = structuredClone(pack.workflow);
   wrong.nodes.find(n => n.id === 'implement').execution = 'pi';
   assert.throws(() => validateDefinition(pack.manifest, wrong), /Pi 文本任务/);
+});
+
+test('stopping a Pi text task never enters the occupied SDK queue', async () => {
+  const { root, projectDir, definition } = await fixture();
+  const leases = [], control = {};
+  try {
+    for (let i = 0; i < 3; i++) leases.push(await acquireCapacity({ root, lane: 'work', limit: 3 }));
+    const result = await runAgent({ runtimeRoot: root, projectDir, role: 'author', definition, mode: 'work', execution: 'pi', control, queueTimeoutMs: 30, timeoutMs: 1000, prompt: '校对', taskSkills: ['proof'], taskOutputs: ['report/result.md'], env: { MODEL_PI_BASE_URL: 'https://example.com/v1', MODEL_PI_API_KEY: 'test', MODEL_NAME: 'quick' },
+      makeAgent: () => ({ abort() { this.reject?.(Error('aborted')); }, prompt() { return new Promise((_, reject) => { this.reject = reject; setImmediate(() => control.stop()); }); } }),
+    });
+    assert.equal(result.stopped, true);
+    assert.notEqual(result.queueTimedOut, true);
+  } finally { for (const release of leases) await release(); await rm(root, { recursive: true, force: true }); }
 });

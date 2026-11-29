@@ -103,7 +103,7 @@ export async function runPiWork({ prompt, definition, projectDir, runtimeRoot, t
   const started = Date.now();
   const stats = { turns: 0, durationMs: 0, inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 };
   if (!definition || typeof prompt !== 'string' || prompt.length > 60000) return { ok: false, error: '任务上下文过长或角色缺失', stats };
-  let agent, timer;
+  let agent, timer, stopped = false, timedOut = false;
   try {
     const rates = budgetRates(env);
     if (budgetUsd && rates && ((prompt.length * 2 + 30000) * rates.input + 6000 * rates.output) / 1_000_000 > budgetUsd) throw Error('项目剩余预算不足以完成 Pi 文本任务');
@@ -118,11 +118,11 @@ export async function runPiWork({ prompt, definition, projectDir, runtimeRoot, t
     const abort = () => agent.abort();
     signal?.addEventListener('abort', abort, { once: true });
     if (control) {
-      control.stop = async () => agent.abort();
-      control.steer = text => { agent.steer({ role: 'user', content: `用户在你干活时补充：${text}`, timestamp: Date.now() }); return true; };
+      control.stop = async () => { stopped = true; agent.abort(); };
+      control.steer = text => { if (stopped) return false; agent.steer({ role: 'user', content: `用户在你干活时补充：${text}`, timestamp: Date.now() }); return true; };
     }
     try {
-      const deadline = new Promise((_, reject) => { timer = setTimeout(() => { agent.abort(); reject(Error('Pi 文本任务超时')); }, timeoutMs); });
+      const deadline = new Promise((_, reject) => { timer = setTimeout(() => { timedOut = true; agent.abort(); reject(Error('Pi 文本任务超时')); }, timeoutMs); });
       await Promise.race([agent.prompt(prompt), deadline]);
       signal?.throwIfAborted();
     } finally { signal?.removeEventListener('abort', abort); if (control) control.steer = () => false; }
@@ -139,6 +139,6 @@ export async function runPiWork({ prompt, definition, projectDir, runtimeRoot, t
     if (reply?.stopReason !== 'stop') throw Error(reply?.errorMessage || 'Pi 文本任务未完成');
     const text = reply.content.filter(block => block.type === 'text').map(block => block.text).join('').trim();
     return { ok: true, text, sessionId: null, stats };
-  } catch (error) { return { ok: false, text: '', error: error.message, sessionId: null, stats }; }
+  } catch (error) { return { ok: false, text: '', error: stopped ? '用户让它停下了' : error.message, stopped, timedOut, sessionId: null, stats }; }
   finally { clearTimeout(timer); stats.durationMs = Date.now() - started; if (control) control.steer = () => false; }
 }

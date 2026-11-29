@@ -311,7 +311,7 @@ export async function runAgent(args) {
         : piWork
           ? await runPiWork({ ...args, budgetUsd: remaining, signal: queued.signal })
           : await runPiReadOnly({ ...args, budgetUsd: remaining, signal: queued.signal });
-      if (pi.ok) result = pi;
+      if (pi.ok || pi.stopped || pi.timedOut) result = pi;
       else {
         queued.signal.throwIfAborted();
         await release();
