@@ -71,3 +71,9 @@ npm run smoke
 PR 说明改了什么、解决什么问题，以及你实际运行过的检查。界面改动附截图，团队包改动附示例成果，文档改动检查链接和命令。提交平台代码前运行 `npm test` 与 `npm run smoke`。
 
 项目与文档可以直接通过 GitHub Issue 和 PR 讨论。提交内容保留对应的作者与许可证信息。
+
+## 文档贡献
+
+README 控制在 120 行内，面向首次访问者讲清用途、真实界面和唯一上手路径。教程放 `docs/getting-started/`，操作指南放 `docs/guides/`，配置、命令和协议放 `docs/reference/`，机制解释放 `docs/architecture/`。Coding Agent 执行规则放 AGENTS.md 与 `docs/agents/`；历史报告和旧草案放 `docs/archive/`。
+
+新增功能先更新它所属的页面，确有上手路径变化才重编 README。移动文档时修复链接；运行 `node scripts/check-doc-links.mjs`，并按当前 CLI 核对命令顺序、默认值和成功表现。测试记录写明版本与范围，归档内容不作为现行安装说明。

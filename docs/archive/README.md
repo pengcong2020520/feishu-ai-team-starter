@@ -15,11 +15,14 @@
 - [图文文档验收.md](acceptance/图文文档验收.md)
 - [多项目验收.md](acceptance/多项目验收.md)
 - [实测复盘.md](acceptance/实测复盘.md)
+- [开源团队适配历史.md](acceptance/开源团队适配历史.md)
 - [管理员助手验收.md](acceptance/管理员助手验收.md)
 - [管理员团队调试实测.md](acceptance/管理员团队调试实测.md)
 - [群名卡片文档回归.md](acceptance/群名卡片文档回归.md)
 - [群聊协调发布与验收.md](acceptance/群聊协调发布与验收.md)
 - [群聊接续与开工入口验收.md](acceptance/群聊接续与开工入口验收.md)
+- [部署常驻历史.md](acceptance/部署常驻历史.md)
+- [飞书文档同步历史.md](acceptance/飞书文档同步历史.md)
 
 ## 专项复核
 
@@ -30,6 +33,7 @@
 - [AGENTS-legacy-2026-11-29.md](legacy/AGENTS-legacy-2026-11-29.md)
 - [AI团队包规范草案.md](legacy/AI团队包规范草案.md)
 - [basic-legacy-prompt-2026-11-29.md](legacy/basic-legacy-prompt-2026-11-29.md)
+- [blueprint-before-packages.md](legacy/blueprint-before-packages.md)
 - [projects-legacy-prompt-2026-11-29.md](legacy/projects-legacy-prompt-2026-11-29.md)
 - [动手搭建.md](legacy/动手搭建.md)
 - [图文安装与权限指南.md](legacy/图文安装与权限指南.md)

@@ -5,7 +5,7 @@
 ## 安装与入口
 
 - 先读 [版本导航](docs/guides/choose-team.md)。仅凭仓库链接搭建且需求未明确时，问用户要做网页、完整应用、投研、内容还是自定义团队；然后只安装所选团队包。新安装默认 `TEAM_MODE=packages`。启航、领航仅用于接续旧安装，新项目同样进入内置 `web-studio` 团队包；旧项目仍在 `/legacy` 查看。
-- 先确认部署位置。安装依 [部署与常驻](docs/getting-started/03-deploy.md) 和 `node setup.mjs` 输出的“下一步”进行；不要自写扫码、建群脚本。同一组飞书机器人只在一处运行。新包只配置该包机器人即可启动，无需旧网页三机器人。
+- 先确认部署位置。安装以[安装与飞书](docs/getting-started/01-install-and-feishu.md)为连续主路径，结合 [部署与常驻](docs/getting-started/03-deploy.md) 和 `node setup.mjs` 输出进行；不要自写扫码、建群脚本。同一组飞书机器人只在一处运行。新包只配置该包机器人即可启动，无需旧网页三机器人。
 - 工作台 `/`、`/teams` 聚焦当前团队；`/legacy` 只读。团队包安装、版本锁、机器人绑定、项目档案和成品交付分别见 [团队包标准](docs/reference/team-pack-spec.md)、[工作台复现](docs/guides/workbench-and-archive.md)。
 
 ## 数据与执行
@@ -29,3 +29,7 @@
 
 - 使用 Node.js 24。改动后跑 `npm test`、`npm run smoke`；涉及完整应用时跑 Docker 应用试跑；涉及飞书交互时区分离线替身与真实飞书消息，不以内部调用冒充私聊或真人批准。
 - PR 按依赖顺序提交，等待 CI 通过再合并。更新 README、安装提示词和架构图时，以当前已实现行为为准。优先给读者可复制的一步入口，细则放仓库文档。
+
+## 文档维护
+
+README 面向首次访问的人类读者，控制在 120 行内。按 `docs/README.md` 的教程、指南、参考和架构分组维护，配置只在配置参考定义，历史实测与设计原稿放归档。Coding Agent 约束留在本文件及 `docs/agents/`。移动文件时修复引用，运行 `node scripts/check-doc-links.mjs`；功能 PR 重编对应段落，不向首页追加参数墙。
