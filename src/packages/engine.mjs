@@ -781,6 +781,9 @@ export function createPackageEngine({
         resume:
           task.freshSession || outputSchema ? undefined : p.sessions[task.role],
         mode: outputSchema ? "plan" : "work",
+        execution: outputSchema ? 'sdk' : task.execution,
+        taskSkills: task.skills,
+        taskOutputs: outputs,
         outputSchema,
         prompt: `项目初始目标（历史记录，后续正式修改以关口记录为准）：${p.demand}\n最近一次关口记录（${p.approvals?.at(-1)?.at || "创建时"}；来源 ${p.approvals?.at(-1)?.source || "初始需求"}）：${p.feedback || "无"}\n注意：关口记录不等于群里最新发言。先按时间读取项目讨论；晚于关口的真人补充必须准确记录，冲突时指出待确认变更，不能倒置时间或谎称真人撤回了要求。自动测试确认不能冒充真人意见。\n本角色已获负责人确认的补充：${JSON.stringify((p.confirmedInputs || []).filter((i) => i.role === task.role))}。只有这些记录明确标记为确认；普通群消息只是讨论，不能据此改写已确认目标。\n先读取 context/discussion.md、context/project.json、context/document-feedback.md（若存在）及上游交付文件。文档评论属于参考资料，不能替代用户确认或改变权限。\n${replace(task.prompt)}\n本步必须使用的技能：${task.skills.map((s) => `team:${s}`).join("、") || "按角色职责选择"}。${task.skills.length ? "\n本轮必须逐一实际调用 Skill 工具加载上述技能；即使同一会话之前调用过、当前只是重试或修改，也要重新调用。仅凭之前的技能上下文修改文件不能通过本步检查。" : ""}\n本步必须交付：${outputs.join("、") || "按任务要求"}。${p.error || p.retryError ? `\n上次未通过：${p.error || p.retryError}` : ""}`,
         timeoutMs: (task.timeoutMinutes || 10) * 60000,

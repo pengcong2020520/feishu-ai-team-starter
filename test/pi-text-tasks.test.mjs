@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, readFile, realpath, rm, symlink } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { piWorkTools, runPiWork } from '../src/agents/pi-work.mjs';
+import { loadPackage } from '../src/packages/store.mjs';
+import { validateDefinition } from '../src/packages/schema.mjs';
+
+async function fixture() {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'pi-text-'));
+  const projectDir = path.join(root, 'workspace/p');
+  const pluginPath = path.join(root, 'plugin');
+  await mkdir(path.join(projectDir, 'report'), { recursive: true });
+  await mkdir(path.join(pluginPath, 'skills/proof'), { recursive: true });
+  const skill = path.join(pluginPath, 'skills/proof/SKILL.md');
+  await writeFile(skill, '---\nname: proof\ndescription: 校对\n---\n检查文字。');
+  const definition = { sharedPrompt: '团队规则', promptText: '校对员', read: ['report/'], write: ['report/'], skills: ['team:proof'], pluginPath, skillFiles: [await realpath(skill)], knowledgePages: [] };
+  return { root, projectDir, definition };
+}
+
+test('Pi text task loads real Skill and writes only declared output', async () => {
+  const { root, projectDir, definition } = await fixture();
+  const progress = [];
+  try {
+    const result = await runPiWork({ runtimeRoot: root, projectDir, definition, taskSkills: ['proof'], taskOutputs: ['report/result.md'], prompt: '校对报告', onProgress: p => progress.push(p), env: { MODEL_PI_BASE_URL: 'https://example.com/v1', MODEL_PI_API_KEY: 'test', MODEL_NAME: 'quick' },
+      makeAgent: ({ tools }) => ({
+        prompt: async () => {
+          const load = tools.find(t => t.name === 'load_skill');
+          const write = tools.find(t => t.name === 'write_project');
+          assert.match((await load.execute('1', { skill: 'proof' })).content[0].text, /检查文字/);
+          await assert.rejects(write.execute('2', { file: 'report/other.md', content: 'no' }), /未声明/);
+          await write.execute('3', { file: 'report/result.md', content: '已校对的报告' });
+        },
+        state: { messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: '报告已校对' }] }] },
+      }),
+    });
+    assert.equal(result.ok, true, result.error);
+    assert.equal(await readFile(path.join(projectDir, 'report/result.md'), 'utf8'), '已校对的报告');
+    assert.ok(progress.some(p => p.tool === 'Skill' && p.file === 'team:proof' && p.status === 'succeeded'));
+    assert.ok(progress.some(p => p.tool === 'Write' && p.file === 'report/result.md'));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('Pi text tools reject symlink writes outside the project', async () => {
+  const { root, projectDir, definition } = await fixture();
+  const outside = path.join(root, 'outside');
+  await mkdir(outside);
+  await symlink(outside, path.join(projectDir, 'report/link'));
+  try {
+    const tools = await piWorkTools({ root, projectDir, definition, allowedSkills: ['proof'], allowedFiles: ['report/link/escape.md'] });
+    await assert.rejects(tools.find(t => t.name === 'write_project').execute('1', { file: 'report/link/escape.md', content: 'escape' }), /软链接/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('app studio declares Pi only for text task breakdown and architecture review', async () => {
+  const pack = await loadPackage(path.join(process.cwd(), 'team-packages/app-studio'));
+  const pi = pack.workflow.nodes.filter(n => n.execution === 'pi').map(n => n.id);
+  assert.deepEqual(pi, ['tasks', 'review']);
+  assert.equal(pack.workflow.nodes.find(n => n.id === 'implement').execution, 'sdk');
+  const wrong = structuredClone(pack.workflow);
+  wrong.nodes.find(n => n.id === 'implement').execution = 'pi';
+  assert.throws(() => validateDefinition(pack.manifest, wrong), /Pi 文本任务/);
+});

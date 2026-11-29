@@ -17,6 +17,7 @@ import { atomicJson } from '../packages/store.mjs';
 import { runPiRoute } from './pi-route.mjs';
 import { runPiChat } from './pi-chat.mjs';
 import { runPiReadOnly } from './pi-review.mjs';
+import { runPiWork } from './pi-work.mjs';
 import { createProjectBudget } from './budget.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -293,8 +294,9 @@ export async function runAgent(args) {
     const piChat = args.mode === 'chat' && args.definition && process.env.PI_CHAT_RUNTIME !== 'sdk';
     const piReview = args.mode === 'review' && args.definition && process.env.PI_REVIEW_RUNTIME !== 'sdk';
     const piArchive = args.mode === 'archive' && args.definition && process.env.PI_ARCHIVE_RUNTIME !== 'sdk';
+    const piWork = args.mode === 'work' && args.execution === 'pi' && args.definition;
     const capacityArgs = { root: args.runtimeRoot || root, role: args.role, project: path.basename(args.projectDir), signal: queued.signal, onQueued: args.onQueued };
-    release = await acquireCapacity({ ...capacityArgs, lane: piRoute || piChat || piReview || piArchive ? 'fast' : 'work' });
+    release = await acquireCapacity({ ...capacityArgs, lane: piRoute || piChat || piReview || piArchive || piWork ? 'fast' : 'work' });
     clearTimeout(queueTimer);
     queued.signal.throwIfAborted();
     budget = createProjectBudget(args.runtimeRoot || root);
@@ -303,10 +305,12 @@ export async function runAgent(args) {
     let result;
     if (piRoute) {
       result = await runPiRoute({ ...args, budgetUsd: remaining });
-    } else if (piChat || piReview || piArchive) {
+    } else if (piChat || piReview || piArchive || piWork) {
       const pi = piChat
         ? await runPiChat({ ...args, outputSchema: chatSchema, budgetUsd: remaining, timeoutMs: Math.min(args.timeoutMs || 60000, 30000) })
-        : await runPiReadOnly({ ...args, budgetUsd: remaining, signal: queued.signal });
+        : piWork
+          ? await runPiWork({ ...args, budgetUsd: remaining, signal: queued.signal })
+          : await runPiReadOnly({ ...args, budgetUsd: remaining, signal: queued.signal });
       if (pi.ok) result = pi;
       else {
         queued.signal.throwIfAborted();
