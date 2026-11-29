@@ -5,6 +5,7 @@ import os from 'node:os';
 import { relativePath, validateDefinition } from './schema.mjs';
 
 const MAX_FILE = 2 * 1024 * 1024, MAX_PACK = 16 * 1024 * 1024;
+const catalogCache = new Map();
 export const digest = value => createHash('sha256').update(value).digest('hex');
 export const inside = (root, file) => file === root || file.startsWith(root + path.sep);
 export async function safeFile(root, relative) {
@@ -103,6 +104,7 @@ export async function installPackage(source, root = process.cwd()) {
       for (const [name, bytes] of p.files) { await mkdir(path.dirname(path.join(staging, name)), { recursive: true }); await writeFile(path.join(staging, name), bytes, { mode: 0o600 }); }
       try { await rename(staging, destination); } catch (e) { if (!['EEXIST', 'ENOTEMPTY'].includes(e.code)) throw e; const existing = await loadPackage(destination); if (existing.hash !== p.hash) throw Error('已安装包摘要不符'); }
     } finally { await rm(staging, { recursive: true, force: true }); }
+    catalogCache.delete(path.resolve(root));
     return { id: p.manifest.id, version: p.manifest.version, hash: p.hash, directory: destination };
   } finally { await rm(temp, { recursive: true, force: true }); }
 }
@@ -114,7 +116,10 @@ export function latestPackages(packages) {
   for (const p of packages) if (!versions.has(p.id) || compare(p.version, versions.get(p.id)) > 0) versions.set(p.id, p.version);
   return packages.filter(p => p.version === versions.get(p.id));
 }
-export async function listPackages(root = process.cwd()) {
+export async function listPackages(root = process.cwd(), { now = Date.now, ttlMs = 3000 } = {}) {
+  const key = path.resolve(root), cached = catalogCache.get(key);
+  if (cached && cached.expires > now()) return structuredClone(await cached.value);
+  const load = (async () => {
   const result = [];
   const entries = async dir => readdir(dir, { withFileTypes: true }).catch(e => { if (e.code === 'ENOENT') return []; throw e; });
   for (const id of await entries(path.join(root, 'data/packages'))) if (id.isDirectory()) for (const v of await entries(path.join(root, 'data/packages', id.name))) if (v.isDirectory()) for (const h of await entries(path.join(root, 'data/packages', id.name, v.name))) if (h.isDirectory() && /^[a-f0-9]{64}$/.test(h.name)) {
@@ -123,6 +128,11 @@ export async function listPackages(root = process.cwd()) {
     result.push({ ...packageView(p), gates: p.workflow.nodes.filter(n => n.type === 'gate').map(({ id, name, approval }) => ({ id, name, approval })) });
   }
   return result;
+  })();
+  catalogCache.set(key, { value: load, expires: now() + ttlMs });
+  if (catalogCache.size > 32) catalogCache.delete(catalogCache.keys().next().value);
+  try { return structuredClone(await load); }
+  catch (error) { if (catalogCache.get(key)?.value === load) catalogCache.delete(key); throw error; }
 }
 export function packageView(p) {
   const { id, version, name, description, roles, skills, artifacts, examples, license } = p.manifest;

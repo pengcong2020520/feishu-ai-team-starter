@@ -11,6 +11,7 @@ export function createChangeFeed(root = process.cwd()) {
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     db = new DatabaseSync(file);
     chmodSync(file, 0o600);
+    db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL');
     db.exec('CREATE TABLE IF NOT EXISTS changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, project_id TEXT, at TEXT NOT NULL)');
     return db;
   };
