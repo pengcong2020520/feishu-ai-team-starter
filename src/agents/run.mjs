@@ -16,6 +16,7 @@ import { requestUsage } from './usage.mjs';
 import { atomicJson } from '../packages/store.mjs';
 import { runPiRoute } from './pi-route.mjs';
 import { runPiChat } from './pi-chat.mjs';
+import { runPiReadOnly } from './pi-review.mjs';
 import { createProjectBudget } from './budget.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -283,15 +284,17 @@ const combinedStats = (first = {}, second = {}) => {
 export async function runAgent(args) {
   const queued = new AbortController();
   let queueTimedOut = false;
-  const queueTimer = ['chat', 'route'].includes(args.mode) ? setTimeout(() => { queueTimedOut = true; queued.abort(); }, args.queueTimeoutMs ?? (args.timeoutMs || 60000)) : null;
+  const queueTimer = ['chat', 'route', 'review', 'archive'].includes(args.mode) ? setTimeout(() => { queueTimedOut = true; queued.abort(); }, args.queueTimeoutMs ?? (args.timeoutMs || 60000)) : null;
   let release, budget;
   if (args.control) { args.control.stop = async () => queued.abort(); args.control.steer = () => false; }
   try {
     if (existsSync(path.join(args.runtimeRoot || root, '.env'))) process.loadEnvFile(path.join(args.runtimeRoot || root, '.env'));
     const piRoute = args.mode === 'route' && process.env.PI_ROUTE_RUNTIME !== 'sdk';
     const piChat = args.mode === 'chat' && args.definition && process.env.PI_CHAT_RUNTIME !== 'sdk';
+    const piReview = args.mode === 'review' && args.definition && process.env.PI_REVIEW_RUNTIME !== 'sdk';
+    const piArchive = args.mode === 'archive' && args.definition && process.env.PI_ARCHIVE_RUNTIME !== 'sdk';
     const capacityArgs = { root: args.runtimeRoot || root, role: args.role, project: path.basename(args.projectDir), signal: queued.signal, onQueued: args.onQueued };
-    release = await acquireCapacity({ ...capacityArgs, lane: piRoute || piChat ? 'fast' : 'work' });
+    release = await acquireCapacity({ ...capacityArgs, lane: piRoute || piChat || piReview || piArchive ? 'fast' : 'work' });
     clearTimeout(queueTimer);
     queued.signal.throwIfAborted();
     budget = createProjectBudget(args.runtimeRoot || root);
@@ -300,10 +303,13 @@ export async function runAgent(args) {
     let result;
     if (piRoute) {
       result = await runPiRoute({ ...args, budgetUsd: remaining });
-    } else if (piChat) {
-      const pi = await runPiChat({ ...args, outputSchema: chatSchema, budgetUsd: remaining, timeoutMs: Math.min(args.timeoutMs || 60000, 30000) });
+    } else if (piChat || piReview || piArchive) {
+      const pi = piChat
+        ? await runPiChat({ ...args, outputSchema: chatSchema, budgetUsd: remaining, timeoutMs: Math.min(args.timeoutMs || 60000, 30000) })
+        : await runPiReadOnly({ ...args, budgetUsd: remaining, signal: queued.signal });
       if (pi.ok) result = pi;
       else {
+        queued.signal.throwIfAborted();
         await release();
         release = null;
         const fallbackTimer = setTimeout(() => { queueTimedOut = true; queued.abort(); }, args.queueTimeoutMs ?? 300000);
