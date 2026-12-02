@@ -13,6 +13,8 @@ node scripts/team-pack.mjs validate team-packages/my-team
 
 修改 `manifest.json` 中的 ID、名称、版本、角色、成果和文件清单；在 `agents/` 写职责，`skills/` 写任务方法，`collaboration/workflow.json` 写依赖与关口，workspace 放初始模板。详细字段见[协议](../reference/team-pack-spec.md)。
 
+团队会发布 Markdown 成果时，在角色和 Skill 中写明文档类型、目标读者、专业大纲与来源要求，并按[飞书文档写作与呈现规范](../reference/document-presentation.md)检查标题和正文。过程记录与最终成品分开定义交付物。
+
 ## 安装并试跑
 
 ```bash

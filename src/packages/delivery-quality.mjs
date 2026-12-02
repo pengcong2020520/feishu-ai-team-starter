@@ -1,17 +1,9 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { readArtifact, roleDefinition } from './runtime.mjs';
+import { validatePublishedDocument } from '../document-format.mjs';
 
-export function contentIssues(text) {
-  const issues=[];
-  // 示例代码中的 # 注释不参与文章层级判断。
-  const prose=text.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1\s*$/gm, '');
-  if ((prose.match(/^#\s+\S/gm)||[]).length>1) issues.push('出现多个主标题，需要整理成一份连贯成品');
-  const paragraphs=text.split(/\n\s*\n/).map(t=>t.replace(/\s/g,'')).filter(t=>t.length>=80);
-  if(new Set(paragraphs).size!==paragraphs.length)issues.push('正文包含重复段落');
-  if(/^\s*(?:TODO|TBD|待补充正文|此处插入正文|\[待填写\])/mi.test(text))issues.push('正文保留未完成占位内容');
-  return issues;
-}
+export const contentIssues = validatePublishedDocument;
 export async function inspectDelivery({root,p,pack,task,agent,control,onQueued}) {
   const files=[];
   for(const id of task.outputs||[])files.push(await readArtifact(pack,path.join(root,'workspace',p.id),id));

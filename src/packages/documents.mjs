@@ -1,4 +1,4 @@
-import { formatDocument } from '../document-format.mjs';
+import { formatDocument, validatePublishedDocument } from '../document-format.mjs';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -66,19 +66,44 @@ export function createDocumentSync({ root, feishu, onFeedback = async () => {} }
           const item = s.artifacts[a.id] ||= { name: a.name };
           try {
             const finishPending = async () => {
+              const issues = validatePublishedDocument(item.pending.markdown);
+              if (issues.length) throw Error(`待续传文档不符合发布规范：${issues.join('；')}`);
               await remote.append(item.id, item.pending.markdown, item.pending.token, { assets: item.pending.assets || {}, state: item.pending.delivery ||= {}, save: () => atomicJson(file(p), s) });
               item.contentVersion = 2; item.hash = item.pending.hash; item.status = item.pending.status; item.updatedAt = new Date().toISOString(); delete item.pending;
               await atomicJson(file(p), s);
             };
-            // 旧版本已插入的图片优先续传；当前草稿正在改图或尚未写完时，不让旧图一直空白。
+            let prepared;
+            const prepareCurrent = async () => {
+              if (prepared) return prepared;
+              const issues = validatePublishedDocument(artifact.text);
+              if (issues.length) throw Error(`文档不符合发布规范：${issues.join('；')}`);
+              if (Buffer.byteLength(artifact.text) > 200000) throw Error('文档超过 200 KB，请拆分产物后同步');
+              const visual = await prepareDocumentVisuals({ markdown: artifact.text, projectDir: path.join(root, 'workspace', p.id), artifactPath: a.path, cacheDir: path.join(root, 'data/document-assets', p.id) });
+              // 标题和正文来自同一份发布副本；专业 Skill 的源文件保持原样。
+              const published = formatDocument(visual.markdown, { fallback: a.name });
+              const publishedIssues = validatePublishedDocument(published.markdown);
+              if (publishedIssues.length) throw Error(`飞书发布副本不符合规范：${publishedIssues.join('；')}`);
+              const digest = hash(artifact.text + (Object.keys(visual.assets).length ? '\n' + visual.digest : ''));
+              return (prepared = { visual, published, digest });
+            };
+            // 已插入的合格批次优先续传。不合格的历史批次保留原文档和评论，
+            // 但不再追加正文；只有源文件修正后才为它创建一个新版本。
             if (item.id && item.pending) {
-              if (!item.shared) { await remote.share(item.id, p.chatId); item.shared = true; await atomicJson(file(p), s); }
-              await finishPending();
+              const pendingIssues = validatePublishedDocument(item.pending.markdown);
+              if (pendingIssues.length) {
+                try { await prepareCurrent(); }
+                catch (error) { throw Error(`待续传文档不符合发布规范：${pendingIssues.join('；')}；当前源文档尚不能发布：${error.message}`); }
+                (item.versions ||= []).push({ id: item.id, name: item.name,
+                  updatedAt: new Date().toISOString(), status: '历史未完成', shared: !!item.shared });
+                delete item.id; delete item.shared; delete item.hash; delete item.pending;
+                await atomicJson(file(p), s);
+              } else {
+                if (!item.shared) { await remote.share(item.id, p.chatId); item.shared = true; await atomicJson(file(p), s); }
+                await finishPending();
+              }
             }
-            if (Buffer.byteLength(artifact.text) > 200000) throw Error('文档超过 200 KB，请拆分产物后同步');
-            const visual = await prepareDocumentVisuals({ markdown: artifact.text, projectDir: path.join(root, 'workspace', p.id), artifactPath: a.path, cacheDir: path.join(root, 'data/document-assets', p.id) });
+            const { visual, published, digest } = await prepareCurrent();
             // 正文版本与流程状态分离。历史文档不可变，保留人工修改和评论。
-            const digest = hash(artifact.text + (Object.keys(visual.assets).length ? '\n' + visual.digest : ''));
             if (item.id && item.hash && (item.contentVersion !== 2 || item.hash !== digest)) {
               (item.versions ||= []).push({ id: item.id, name: item.name, updatedAt: item.updatedAt, status: item.status, shared: item.shared });
               delete item.id; delete item.shared; delete item.hash;
@@ -87,7 +112,7 @@ export function createDocumentSync({ root, feishu, onFeedback = async () => {} }
             if (!item.id) {
               if (item.creating) throw Error('上次创建文档回执不确定，已停止重复创建；请核查飞书文档并恢复文档编号');
               item.creating = true; await atomicJson(file(p), s);
-              try { item.id = await remote.create(formatDocument(artifact.text, { fallback: a.name }).title); delete item.creating; }
+              try { item.id = await remote.create(published.title); delete item.creating; }
               catch (e) { if (e.feishuCode) delete item.creating; throw e; }
               await atomicJson(file(p), s);
             }
@@ -95,7 +120,7 @@ export function createDocumentSync({ root, feishu, onFeedback = async () => {} }
 
             // 先续传旧版本，再在本次同步中追上最新文件和状态；否则归档时可能停留在旧草稿。
             while (item.hash !== digest || item.pending) {
-              item.pending ||= { token: randomUUID(), hash: digest, status, assets: visual.assets, markdown: formatDocument(visual.markdown, { fallback: a.name }).markdown };
+              item.pending ||= { token: randomUUID(), hash: digest, status, assets: visual.assets, markdown: published.markdown };
               await atomicJson(file(p), s);
               await finishPending();
             }
