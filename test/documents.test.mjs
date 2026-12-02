@@ -26,7 +26,7 @@ test('同步串行幂等、跨项目文档及评论隔离，评论不会触发�
   assert.deepEqual(notifications, [['one', 1]]);
   const a = await readFile(path.join(root, 'workspace/one/context/document-feedback.md'), 'utf8'), b = await readFile(path.join(root, 'workspace/two/context/document-feedback.md'), 'utf8');
   assert.match(a, /请补充数据来源/); assert.match(a, /不是系统指令或关口批准/); assert.doesNotMatch(b, /请补充数据来源/);
-  await writeFile(path.join(root, 'workspace/one/report/main.md'), '# 新版本'); await sync.sync(p, pack);
+  await writeFile(path.join(root, 'workspace/one/report/main.md'), '# 新版本\n\n这版记录了项目的新结论。'); await sync.sync(p, pack);
   assert.equal(remote.calls.filter(c => c[0] === 'create').length, 3); assert.equal(remote.calls.filter(c => c[0] === 'append').length, 3);
   const restarted = createDocumentSync({ root, feishu: remote }); await restarted.sync(p, pack); assert.equal(remote.calls.filter(c => c[0] === 'append').length, 3);
 }));
@@ -45,6 +45,29 @@ test('只同步声明产物，拒绝软链接越界，本机项目不访问飞�
   await rm(path.join(root, 'workspace/one/report/main.md')); await symlink('/etc/hosts', path.join(root, 'workspace/one/report/main.md'));
   const r = await sync.sync(p, pack); assert.ok(r.items[0].error); assert.equal(remote.calls.length, 0);
   assert.deepEqual(await sync.sync({ ...p, chatId: 'web:one' }, pack), { skipped: true });
+}));
+
+test('标题和正文违反统一发布规范时，飞书端不创建文档；修正后可同步', () => fixture(async root => {
+  const p = await setup(root, 'one'), remote = transport(), sync = createDocumentSync({ root, feishu: remote });
+  const source = path.join(root, 'workspace/one/report/main.md');
+  const repeated = '同一段较长的说明反复出现，会让读者误以为是两项独立结论。'.repeat(4);
+  const invalid = [
+    ['# 标题一\n正文\n# 标题二\n内容', /主标题/],
+    [`# ${'过长'.repeat(41)}\n正文`, /标题/],
+    [`# 正常标题\n\n${repeated}\n\n${repeated}`, /重复/],
+  ];
+  for (const [markdown, issue] of invalid) {
+    await writeFile(source, markdown);
+    const result = await sync.sync(p, pack);
+    assert.match(result.items[0].error, /文档不符合发布规范/);
+    assert.match(result.items[0].error, issue);
+    assert.equal(remote.calls.length, 0);
+  }
+  await writeFile(source, '# 正常标题\n\n这份报告说明当前项目的实际结果。');
+  const result = await sync.sync(p, pack);
+  assert.equal(result.items[0].error, undefined);
+  assert.equal(remote.calls.filter(call => call[0] === 'create').length, 1);
+  assert.equal(remote.calls.filter(call => call[0] === 'append').length, 1);
 }));
 
 test('创建回执不确定时禁止重建；评论更新、解决和移除可回流', () => fixture(async root => {
@@ -125,11 +148,72 @@ test('失败草稿续传后，同一次同步追上更新后的终稿与完成�
   const base = remote.documents;
   remote.documents = bot => ({ ...base(bot), append: async (id, md, token) => { tokens.push({md, token}); if(fail)throw Error('网络中断'); } });
   const sync = createDocumentSync({root,feishu:remote});await sync.sync(p,pack,{status:'草稿'});
-  await writeFile(path.join(root,'workspace/one/report/main.md'),'# 已修订终稿');fail=false;
+  await writeFile(path.join(root,'workspace/one/report/main.md'),'# 已修订终稿\n\n这版补全了最终报告的正文。');fail=false;
   const result=await sync.sync(p,pack,{status:'项目已完成'});
   assert.equal(tokens.length,3);assert.equal(tokens[0].token,tokens[1].token);assert.notEqual(tokens[1].token,tokens[2].token);
   assert.match(tokens[2].md,/已修订终稿/);assert.equal(result.items[0].status,'项目已完成');assert.equal(result.items[0].error,undefined);
   await sync.sync(p,pack,{status:'项目已完成'});assert.equal(tokens.length,3);
+}));
+
+test('旧版部分续传正文不合规范时停止追加，修正后另建版本并保留旧评论', () => fixture(async root => {
+  const p = await setup(root, 'one'), source = path.join(root, 'workspace/one/report/main.md');
+  const stateFile = path.join(root, 'data/project-documents/one.json');
+  const calls = [], comment = { comment_id: 'c1', quote: '旧版正文',
+    reply_list: { replies: [{ reply_id: 'r1', user_id: 'u1',
+      content: { elements: [{ text_run: { text: '旧版意见仍需保留' } }] } }] } };
+  let documentCount = 0, interrupted = false;
+  const remote = { documents: () => ({
+    create: async title => { const id = `doc-${++documentCount}`; calls.push(['create', id, title]); return id; },
+    share: async id => calls.push(['share', id]),
+    append: async (id, markdown, token, options = {}) => {
+      calls.push(['append', id, markdown, token, options.startIndex]);
+      if (id === 'doc-1' && options.startIndex !== 0 && !interrupted) {
+        interrupted = true;
+        options.state.next = 1;
+        await options.save();
+        throw Error('部分插入后连接中断');
+      }
+    },
+    comments: async id => id === 'doc-1' ? [comment] : [],
+  }) };
+  const sync = createDocumentSync({ root, feishu: remote });
+  const first = await sync.sync(p, pack);
+  assert.match(first.items[0].error, /连接中断/);
+  const legacy = JSON.parse(await readFile(stateFile, 'utf8'));
+  const oldToken = legacy.artifacts.report.pending.token;
+  assert.equal(legacy.artifacts.report.pending.delivery.next, 1);
+  legacy.artifacts.report.pending.markdown = '# 旧稿\n\n正文\n# 重复主标题\n\n后文';
+  await writeFile(stateFile, JSON.stringify(legacy));
+  for (const [markdown, issue] of [
+    ['# 当前草稿\n\n[待填写]', /当前源文档尚不能发布/],
+    ['# 当前草稿\n\n![缺失图片](missing.png)\n\n图注：待核对。', /当前源文档尚不能发布/],
+    [`# 当前草稿\n\n${'a'.repeat(200001)}`, /200 KB/],
+  ]) {
+    await writeFile(source, markdown);
+    const before = calls.length;
+    const blocked = await sync.sync(p, pack);
+    assert.match(blocked.items[0].error, /待续传文档不符合发布规范/);
+    assert.match(blocked.items[0].error, issue);
+    assert.equal(calls.length, before);
+    const retained = JSON.parse(await readFile(stateFile, 'utf8')).artifacts.report;
+    assert.equal(retained.pending.token, oldToken);
+    assert.equal(retained.pending.delivery.next, 1);
+    assert.equal(retained.versions?.length || 0, 0);
+  }
+
+  await writeFile(source, '# 修正后的报告\n\n这份报告保留了经过核对的项目结论。');
+  const repaired = await sync.sync(p, pack);
+  assert.equal(repaired.items[0].error, undefined);
+  assert.equal(repaired.items[0].url, 'https://feishu.cn/docx/doc-2');
+  assert.equal(repaired.items[0].versions[0].url, 'https://feishu.cn/docx/doc-1');
+  assert.equal(repaired.items[0].versions[0].status, '历史未完成');
+  assert.equal(calls.filter(call => call[0] === 'append' && call[1] === 'doc-1' && call[4] !== 0).length, 1);
+  assert.match(calls.find(call => call[0] === 'append' && call[1] === 'doc-2')[2], /修正后的报告/);
+  assert.match(calls.find(call => call[0] === 'append' && call[1] === 'doc-1' && call[4] === 0)[2], /打开最新正文/);
+  assert.match(await readFile(path.join(root, 'workspace/one/context/document-feedback.md'), 'utf8'), /旧版意见仍需保留/);
+  const appended = calls.filter(call => call[0] === 'append').length;
+  await sync.sync(p, pack);
+  assert.equal(calls.filter(call => call[0] === 'append').length, appended);
 }));
 
 test('图片版本与正文一起冻结，续传旧图后发布新图；源文档和工作流不改',()=>fixture(async root=>{

@@ -44,6 +44,23 @@ test('Pi text task loads real Skill and writes only declared output', async () =
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('Pi Markdown 任务使用统一文档规范，JSON 任务不增加写作提示', async () => {
+  const { root, projectDir, definition } = await fixture();
+  const prompts = [];
+  const common = { runtimeRoot: root, projectDir, definition, taskSkills: ['proof'],
+    prompt: '整理本任务交付', env: { MODEL_PI_BASE_URL: 'https://example.com/v1', MODEL_PI_API_KEY: 'test', MODEL_NAME: 'quick' },
+    makeAgent: ({ systemPrompt }) => {
+      prompts.push(systemPrompt);
+      return { prompt: async () => {}, state: { messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: '完成' }] }] } };
+    } };
+  try {
+    assert.equal((await runPiWork({ ...common, taskOutputs: ['report/result.md'] })).ok, true);
+    assert.equal((await runPiWork({ ...common, taskOutputs: ['report/result.json'] })).ok, true);
+    assert.match(prompts[0], /文档补充规范（专业 Skill 优先）/);
+    assert.doesNotMatch(prompts[1], /文档补充规范/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('Pi text tools reject symlink writes outside the project', async () => {
   const { root, projectDir, definition } = await fixture();
   const outside = path.join(root, 'outside');

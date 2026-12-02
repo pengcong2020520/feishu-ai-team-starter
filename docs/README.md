@@ -23,7 +23,8 @@
 
 - [配置参考](reference/configuration.md) · [命令参考](reference/cli.md) · [故障排查](reference/troubleshooting.md)
 - [团队包标准](reference/team-pack-spec.md)
-- [文档与飞书呈现](reference/document-presentation.md)
+- [飞书文档写作与呈现](reference/document-presentation.md)：全团队标题、正文与专业 Skill 的关系。
+- [飞书对话表达](reference/feishu-conversation-style.md)：角色和管理员的群聊、私聊与卡片回复。
 - [Wiki 协议](reference/wiki-schema.md) · [文档同步机制](reference/document-sync.md)
 - [图文示例](examples/图文文档示例.md)
 

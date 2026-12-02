@@ -15,7 +15,8 @@
 - 群路由、普通项目问答、独立只读审核及项目档案整理使用 Pi `@earendil-works/pi-ai` / `pi-agent-core`；Pi 只能按角色权限读当前项目文件与 Wiki，审核须实际读取受检产物，失败回退 SDK。团队包声明 `execution: "pi"` 的纯文本任务可用受控写入及本任务 Skill；代码、测试、部署仍使用 Claude Agent SDK。执行名额分三条跨进程队列：正式任务 `AGENT_CONCURRENCY=3`、Pi 快车道 `FAST_CONCURRENCY=16`、管理员固定 1；Pi 失败转 SDK 前先释放快车道名额。Pi 接口类型、地址、密钥可用 `MODEL_PI_API`、`MODEL_PI_BASE_URL`、`MODEL_PI_API_KEY` 单独配置；`PI_ROUTE_RUNTIME=sdk`、`PI_CHAT_RUNTIME=sdk`、`PI_REVIEW_RUNTIME=sdk`、`PI_ARCHIVE_RUNTIME=sdk` 可回退。模型用量区分主调用与缓存；不要用压缩或截断丢失原始讨论。
 - 飞书入站附件由原消息所在会话的机器人通过 `im.v1.messageResource.get` 下载。PDF（需 pdftotext）、XLSX、CSV/文本提取有界内容；图片须配置 `MODEL_VISION_NAME` 且模型真实支持图片输入，识图失败明确标未读。附件提取结果随原消息记录进入项目讨论，不能把文件名或 key 当作已读内容。单条最多处理 3 个附件、每个最多 8 MB，超出部分要明确提示未读。
 - 可选项目费用阈值用 `AGENT_PROJECT_BUDGET_USD` 与模型百万 token 价格设置，SQLite 持久化估算用量。预算用尽返回可重试错误；不得假称这个估算是服务商的精确账单。
-- 角色和管理员的飞书回复使用 `src/presentation.mjs`：先给当前问题的结论，篇幅随任务调整，避免机械三节模板。卡片动作、文档跳转、普通对话须在呈现上可辨。专业 Skill、workflow、文档契约优先；[文档呈现规范](docs/reference/document-presentation.md) 补充飞书发布和图文规则。
+- 角色和管理员的飞书回复使用 `src/presentation.mjs`：先给当前问题的结论，篇幅随任务调整，避免机械三节模板。卡片动作、文档跳转、普通对话须在呈现上可辨。
+- 所有团队包发布的飞书文档遵循[文档写作与呈现规范](docs/reference/document-presentation.md)：先定类型、读者和大纲，正文与过程记录分开；发布前检查唯一主标题、正文、占位与重复内容。专业 Skill 的章节、字段、编号、来源和篇幅优先，不能为通用格式改写其契约。
 - 群消息和管理员私聊必须保留真实入站身份与顺序。普通讨论不等于审批；工作台也不能凭客户端自称管理员。管理员试跑不应用草稿；应用须有匹配版本的真实通过记录。见 [群聊协调](docs/architecture/conversation-routing.md)、[团队包标准](docs/reference/team-pack-spec.md)。
 
 ## 修改规则

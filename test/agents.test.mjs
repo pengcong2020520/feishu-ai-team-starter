@@ -23,25 +23,27 @@ test('研究任务提供 PDF 与确定性计算和交付预算，聊天仍只读
   const definition = { name:'研究员', tools:['Read','Write','Glob','Skill','WebFetch','WebSearch','Calculate'], write:['report'], read:['context','report'], skills:[], sharedPrompt:'', promptText:'', pluginPath:path.join(root,'team-skills'), model:'default' };
   try {
     const run = createRunAgent(fake);
-    await run({ role:'quant', projectDir:project, prompt:'研究', definition });
+    await run({ role:'quant', projectDir:project, prompt:'研究', definition, taskOutputs:['report/result.md'] });
     const o = captured[0]; assert.equal(o.maxTurns,60); assert.ok(o.mcpServers.research);
     assert.ok(!o.tools.includes('Calculate')); assert.match(o.systemPrompt.prompt,/尽早 Write/);
     assert.match(o.systemPrompt.prompt,/team-figure/);
     for (const tool of ['mcp__research__read_pdf','mcp__research__calculate']) assert.equal((await o.canUseTool(tool,{})).behavior,'allow');
     assert.equal((await o.canUseTool('Bash',{})).behavior,'deny');
+    await run({ role:'quant', projectDir:project, prompt:'只生成结构化记录', definition, taskOutputs:['report/result.json'] });
+    assert.doesNotMatch(captured[1].systemPrompt.prompt,/文档补充规范|team-figure/);
     await run({ role:'quant', projectDir:project, prompt:'问答', definition, mode:'chat' });
-    assert.equal(captured[1].maxTurns,6); assert.deepEqual(Object.keys(captured[1].mcpServers),['knowledge']);assert.equal((await captured[1].canUseTool('mcp__knowledge__remember',{})).behavior,'deny');
-    assert.doesNotMatch(captured[1].systemPrompt.prompt,/team-figure/);
-    assert.equal((await captured[1].canUseTool('mcp__research__calculate',{})).behavior,'deny');
+    assert.equal(captured[2].maxTurns,6); assert.deepEqual(Object.keys(captured[2].mcpServers),['knowledge']);assert.equal((await captured[2].canUseTool('mcp__knowledge__remember',{})).behavior,'deny');
+    assert.doesNotMatch(captured[2].systemPrompt.prompt,/team-figure/);
+    assert.equal((await captured[2].canUseTool('mcp__research__calculate',{})).behavior,'deny');
     await run({ role:'quant', projectDir:project, prompt:'制定计划', definition, mode:'plan', outputSchema:{type:'object',properties:{tasks:{type:'array'}}} });
-    const plan=captured[2];assert.deepEqual(plan.tools,['Read','Glob','Skill']);assert.deepEqual(Object.keys(plan.mcpServers),['knowledge']);assert.equal((await plan.canUseTool('mcp__knowledge__remember',{})).behavior,'deny');
+    const plan=captured[3];assert.deepEqual(plan.tools,['Read','Glob','Skill']);assert.deepEqual(Object.keys(plan.mcpServers),['knowledge']);assert.equal((await plan.canUseTool('mcp__knowledge__remember',{})).behavior,'deny');
     assert.equal((await plan.canUseTool('Write',{file_path:path.join(project,'report/early.md')})).behavior,'deny');
     assert.equal((await plan.canUseTool('mcp__research__calculate',{})).behavior,'deny');
     assert.equal((await plan.canUseTool('StructuredOutput',{tasks:[]})).behavior,'allow');
     assert.doesNotMatch(plan.systemPrompt.prompt,/尽早 Write/);
     assert.doesNotMatch(plan.systemPrompt.prompt,/team-figure/);
     await run({role:'quant',projectDir:project,prompt:'只读审查',definition,mode:'review'});
-    assert.doesNotMatch(captured[3].systemPrompt.prompt,/team-figure|## 文档补充规范/);
+    assert.doesNotMatch(captured[4].systemPrompt.prompt,/team-figure|## 文档补充规范/);
   } finally { await rm(project,{recursive:true,force:true}); }
 });
 // 不依赖本机 .env：给一组假的模型配置，fakeQuery 不会真的发请求
