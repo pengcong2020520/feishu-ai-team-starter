@@ -48,6 +48,16 @@ export function piRouteModel(env = process.env) {
     cost: rates ? { input: rates.input, output: rates.output, cacheRead: rates.cacheRead, cacheWrite: rates.cacheWrite } : { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 128000, maxTokens: 1024,
   };
+  // Pi emits the OpenAI-compatible reasoning_effort field only for a model
+  // marked as reasoning-capable. Ollama Qwen uses "none" to skip its default
+  // thinking phase, which otherwise consumes the entire short-reply budget.
+  if (env.MODEL_PI_REASONING_EFFORT !== undefined) {
+    if (env.MODEL_PI_REASONING_EFFORT !== 'none' || api !== 'openai-completions')
+      throw Error('MODEL_PI_REASONING_EFFORT 目前只支持 openai-completions 的 none');
+    model.reasoning = true;
+    model.thinkingLevelMap = { off: 'none' };
+    model.compat = { supportsReasoningEffort: true };
+  }
   const models = createModels();
   models.setProvider(createProvider({
     id: 'team-gateway', name: 'Team gateway', baseUrl,
