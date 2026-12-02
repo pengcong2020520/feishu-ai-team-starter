@@ -110,6 +110,27 @@ test('完成项目中的新写作目标与后续补充可提出开工卡，仍�
   await engine.message({chatId:p.chatId,role:'reviewer',text:'按刚才补充的继续'});await engine.waitForIdle(p.id);assert.equal(requests.length,2);
 }));
 
+test('同群出现新项目讨论后，旧项目问答仍收到原始目标和已落地成品标题', () => fixture(async root => {
+  const lock = await installPackage('examples/team-package', root), recorder = createRecorder(root);
+  let prompt;
+  const engine = createPackageEngine({ root, recorder, agent: async args => {
+    if (args.mode === 'chat') { prompt = args.prompt; return fake(args); }
+    return fake(args);
+  } });
+  let p = await engine.create({ package: lock, text: '青禾软件演示简报' });
+  p = await engine.waitForIdle(p.id);
+  await press(engine, p, 'confirm'); p = await engine.waitForIdle(p.id);
+  await press(engine, p, 'confirm'); p = await engine.waitForIdle(p.id);
+  assert.equal(p.stage, 'done');
+  await recorder.add(p.chatId, { kind: 'user', text: '另起一个中国神华研究项目' });
+  await engine.message({ chatId: p.chatId, role: 'writer', text: '当前这个项目最终交付了什么？' });
+  await engine.waitForIdle(p.id);
+  assert.match(prompt, /当前项目的原始目标：青禾软件演示简报/);
+  assert.match(prompt, /当前项目已落地的最终产物标题：AI 校对员交付：简报/);
+  assert.match(prompt, /另起一个中国神华研究项目/);
+  assert.match(prompt, /群内后来提起的其他新项目不属于本项目/);
+}));
+
 test('群聊排队与超时有独立回执，重试只重答原问题，不改变任务阶段或确认卡', () => fixture(async root => {
   const lock=await installPackage('examples/team-package',root),recorder=createRecorder(root);let chats=0,work=0;
   const engine=createPackageEngine({root,recorder,agent:async args=>{
