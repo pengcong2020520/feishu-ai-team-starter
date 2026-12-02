@@ -17,6 +17,9 @@ test('完整应用团队可分发，但伪造的测试和部署报告不能推�
   const missingReceipt = structuredClone(pack.workflow);
   missingReceipt.nodes.find(node => node.id === 'deploy').outputs = [];
   assert.throws(() => validateDefinition(pack.manifest, missingReceipt), /release\/deployment.json 回执/);
+  const missingRecovery = structuredClone(pack.workflow);
+  delete missingRecovery.nodes.find(node => node.id === 'deploy').route;
+  assert.throws(() => validateDefinition(pack.manifest, missingRecovery), /发布节点必须按平台回执/);
   const directory = await mkdtemp(path.join(os.tmpdir(), 'app-studio-'));
   try {
     await mkdir(path.join(directory, 'qa'));
@@ -53,4 +56,18 @@ test('平台 Hook 按节点访问只记录一次，并复用真实测试回执�
   await run('verification'); await run('verification');
   await run('deploy'); await run('deploy');
   assert.deepEqual([tests, deploys, saves], [1, 1, 2]);
+});
+
+test('发布修复回执只记录一次，供工作流按 revise 回到修复', async () => {
+  const pack = await loadPackage('team-packages/app-studio');
+  const project = { visits: { deploy: 1 }, hooks: { 'verification:1': { hook: 'app-verification', status: 'pass', sourceHash: 'hash' } } };
+  const node = pack.workflow.nodes.find(item => item.id === 'deploy');
+  let runs = 0;
+  const run = () => runPlatformHook({ project, node, pack, directory: '/unused', save: async () => {}, runners: {
+    'app-deployment': async () => { runs++; return { status: 'revise', source: 'platform-docker', error: '迁移失败' }; },
+  } });
+  assert.equal((await run()).status, 'revise');
+  assert.equal((await run()).status, 'revise');
+  assert.equal(runs, 1);
+  assert.equal(node.route.cases.revise, 'repair');
 });

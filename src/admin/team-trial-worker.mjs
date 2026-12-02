@@ -26,8 +26,10 @@ export function pendingReleaseArtifacts(workflow, gateId) {
     const node = nodes.get(id);
     if (!node) continue;
     for (const output of node.outputs || []) pending.add(output);
-    // A reject edge is a revision path, not work approved for release.
-    queue.push(node.next, node.questions, ...Object.values(node.route?.cases || {}));
+    // Only the successful branch belongs to a pending release. Repair loops
+    // revisit earlier work and must not make all its artifacts look pending.
+    if (node.route) queue.push(node.route.cases.pass);
+    else queue.push(node.next, node.questions);
   }
   return pending;
 }

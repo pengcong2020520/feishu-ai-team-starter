@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, cp, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import { installPackage } from '../src/packages/store.mjs';
 import { createPackageEngine } from '../src/packages/engine.mjs';
 import { createRecorder } from '../src/workbench/recorder.mjs';
@@ -63,6 +64,32 @@ test('平台在发布确认前发现应用重复迁移', { skip: !live, timeout:
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('发布库特有的迁移冲突返回修复回执并恢复旧版', { skip: !live, timeout: 120_000 }, async () => {
+  const root = await mkdtemp(path.join(process.cwd(), 'data/app-deploy-repair-'));
+  let container;
+  try {
+    await cp('examples/app-studio-demo/app', path.join(root, 'app'), { recursive: true });
+    const pack = await loadPackage('team-packages/app-studio');
+    const first = await deployApplication(pack, root);
+    container = first.container;
+    const db = new DatabaseSync(path.join(first.data, 'app.sqlite'));
+    try { db.exec('CREATE TABLE release_conflict (id INTEGER)'); } finally { db.close(); }
+    await writeFile(path.join(root, 'app/migrations/002.sql'), 'CREATE TABLE release_conflict (id INTEGER);\n');
+    const verification = await verifyApplication(pack, root);
+    assert.equal(verification.status, 'pass');
+    const failed = await deployApplication(pack, root, { verification });
+    assert.equal(failed.status, 'revise');
+    assert.match(failed.error, /already exists/);
+    const restored = await applicationView(root);
+    assert.equal(restored.status, 'running');
+    assert.equal(JSON.parse(await readFile(path.join(root, '.app-releases/current.json'), 'utf8')).container, first.container);
+    assert.equal((await fetch(restored.url + '/health')).status, 200);
+  } finally {
+    if (container) await docker(['rm', '-f', container], 15_000);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('筑域 Team Lab 试跑在发布关口通过，部署回执留待真人发布', { skip: !live, timeout: 300_000 }, async () => {
   const root = await mkdtemp(path.join(process.cwd(), 'data/app-trial-live-'));
   try {
@@ -114,7 +141,7 @@ test('五角色完整应用流程、HTTP、持久化与故障版发布前拦截'
         else if (args.prompt.includes('architecture/tasks.md')) await put(dir, 'architecture/tasks.md', '# 任务\n1. 建表；2. 后端接口；3. 表单；4. 集成测试。');
         else await put(dir, 'architecture/plan.md', '# 架构\nNode HTTP 服务提供 GET/POST 接口，SQLite 持久保存，迁移单独执行。');
       }
-      if (args.role === 'developer') { if (args.prompt.includes('根据架构复核记录')) repairs++; await cp('examples/app-studio-demo/app', path.join(dir, 'app'), { recursive: true, force: true }); }
+      if (args.role === 'developer') { if (args.prompt.includes('读取最新架构复核、测试或发布回执')) repairs++; await cp('examples/app-studio-demo/app', path.join(dir, 'app'), { recursive: true, force: true }); }
       if (args.role === 'qa') {
         assert.deepEqual(args.definition.write, []);
         assert.ok(!args.definition.tools.includes('Write'));

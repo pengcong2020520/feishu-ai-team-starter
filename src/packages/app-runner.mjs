@@ -137,7 +137,7 @@ export async function deployApplication(pack, directory, { verification } = {}) 
   if (await sourceHash(snapshot) !== hash) { await rm(release, { recursive: true, force: true }); throw Error('发布快照与通过测试的源码不一致'); }
   await mkdir(data, { mode: 0o700 }); await chmod(data, 0o700);
   const name = `feishu-app-${createHash('sha256').update(path.resolve(directory)).digest('hex').slice(0, 10)}-${id}`;
-  let stoppedOld = false, startedNew = false;
+  let stoppedOld = false, startedNew = false, applicationFailure = false;
   try {
     if (previous?.container && await containerStatus(previous.container)) {
       const stop = await docker(['stop', previous.container], 30_000); if (!stop.ok) throw Error('旧版应用未能停止：' + stop.output);
@@ -153,14 +153,14 @@ export async function deployApplication(pack, directory, { verification } = {}) 
     const common = ['--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '64', '--memory', '512m', '--cpus', '1', '--user', containerUser(),
       '--mount', `type=bind,src=${snapshot},dst=/workspace/${appRoot},readonly`, '--mount', `type=bind,src=${data},dst=/data`, '--tmpfs', '/tmp:rw,noexec,nosuid,size=64m', '-e', 'APP_DB_PATH=/data/app.sqlite', '-e', `MIGRATION_PATH=/workspace/${app.migration}`, '-e', `PORT=${app.port}`, '--workdir', '/workspace'];
     const migrate = await docker(['run', '--rm', '--network', 'none', ...common, image, 'node', '--input-type=module', '-e', migrateScript], 60_000);
-    if (!migrate.ok) throw Error('部署迁移失败：' + migrate.output);
+    if (!migrate.ok) { applicationFailure = migrate.code === 1 && !migrate.timedOut; throw Error('部署迁移失败：' + migrate.output); }
     const hostPort = previous?.url ? Number(new URL(previous.url).port) : null;
     const start = await docker(['run', '-d', '--restart', 'unless-stopped', '--name', name, '--network', 'bridge', '-p', `127.0.0.1:${hostPort || ''}:${app.port}`, '-e', 'NODE_ENV=production', ...common, image, 'node', `/workspace/${app.entry}`], 30_000);
     if (!start.ok) throw Error('启动应用失败：' + start.output);
     startedNew = true;
     const port = await containerPort(name, app.port);
     const url = `http://127.0.0.1:${port}`;
-    if (!await waitHealthy(url, app.healthPath)) throw Error('新版本健康检查未通过');
+    if (!await waitHealthy(url, app.healthPath)) { applicationFailure = true; throw Error('新版本健康检查未通过'); }
     const report = { status: 'pass', source: 'platform-docker', hash, container: name, data, url, checkedAt: new Date().toISOString() };
     await mkdir(path.join(directory, 'release'), { recursive: true });
     await writeFile(path.join(directory, 'release/deployment.json'), JSON.stringify(report, null, 2) + '\n');
@@ -178,7 +178,12 @@ export async function deployApplication(pack, directory, { verification } = {}) 
         await writeFile(path.join(directory, 'release/deployment.json'), JSON.stringify(previous, null, 2) + '\n');
       }
     }
-    throw error;
+    await rm(release, { recursive: true, force: true });
+    if (!applicationFailure) throw error;
+    const report = { status: 'revise', source: 'platform-docker', hash, checkedAt: new Date().toISOString(), error: error.message.slice(0, 2000) };
+    await mkdir(path.join(directory, 'release'), { recursive: true });
+    await writeFile(path.join(directory, 'release/deployment.json'), JSON.stringify(report, null, 2) + '\n');
+    return report;
   }
 }
 
