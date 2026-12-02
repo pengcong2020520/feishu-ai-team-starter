@@ -1265,8 +1265,10 @@ async function action(p, action, extra = {}) {
       ...extra,
     });
     await refresh();
+    return true;
   } catch (e) {
     notice(e.message);
+    return false;
   }
 }
 const archives = archiveUI({
@@ -1409,7 +1411,7 @@ function projectControls(p) {
     el("strong", (role?.name || "团队") + " · " + stageName(p)),
   );
   outer.append(head);
-  const saved = drafts.get(p.id) || {};
+  const saved = drafts.get(p.cardId) || {};
   const summary = p.error || p.waitingFor || p.activity;
   if (summary && summary !== stageName(p))
     outer.append(el("p", summary, p.error ? "error" : "muted"));
@@ -1420,7 +1422,7 @@ function projectControls(p) {
   feedback.setAttribute("aria-label", "修改意见");
   feedback.dataset.draft = "feedback";
   feedback.value = saved.feedback || "";
-  feedback.oninput = () => saveDraft(p.id, "feedback", feedback.value);
+  feedback.oninput = () => saveDraft(p.cardId, "feedback", feedback.value);
   const actions = el("div", null, "actions");
   if (p.currentActions.includes("reject")) actions.append(feedback);
   if (p.questions && p.currentActions.includes("answer")) {
@@ -1434,7 +1436,7 @@ function projectControls(p) {
         s.append(o);
       });
       s.value = saved["question-" + q.id] ?? q.recommended;
-      s.onchange = () => saveDraft(p.id, "question-" + q.id, s.value);
+      s.onchange = () => saveDraft(p.cardId, "question-" + q.id, s.value);
       controls[q.id] = s;
       label.append(s);
       outer.append(label);
@@ -1443,20 +1445,22 @@ function projectControls(p) {
     extra.type = "text";
     extra.placeholder = "其他补充";
     extra.value = saved.extra || "";
-    extra.oninput = () => saveDraft(p.id, "extra", extra.value);
+    extra.oninput = () => saveDraft(p.cardId, "extra", extra.value);
     outer.append(extra);
     actions.append(
       button(
         "提交回答",
-        () =>
-          action(p, "answer", {
+        async () => {
+          const ok = await action(p, "answer", {
             formValue: {
               ...Object.fromEntries(
                 Object.entries(controls).map(([id, e]) => [id, e.value]),
               ),
               extra: extra.value,
             },
-          }),
+          });
+          if (ok) drafts.delete(p.cardId);
+        },
         "primary",
       ),
     );
@@ -1476,7 +1480,12 @@ function projectControls(p) {
       }[a],
       async () => {
         b.disabled = true;
-        await action(p, a, { feedback: feedback.value });
+        const ok = await action(
+          p,
+          a,
+          a === "reject" ? { feedback: feedback.value } : {},
+        );
+        if (ok) drafts.delete(p.cardId);
         b.disabled = false;
       },
       a === "confirm" || a === "retry" ? "primary" : "",

@@ -1534,7 +1534,10 @@ export function createPackageEngine({
             at: new Date().toISOString(),
             source: event.source || "unspecified",
             actor: event.actor || "确认人",
-            summary: event.feedback || "人工审核通过",
+            summary:
+              action === "reject"
+                ? event.feedback
+                : "人工审核通过",
           };
           (p.reviews ||= []).push(review);
           (p.approvals ||= []).push({
@@ -1618,7 +1621,7 @@ export function createPackageEngine({
           await issue(p, pack);
           return { ok: true, waitingFeedback: true };
         }
-        let feedback = event.feedback || "";
+        let feedback = action === "reject" ? event.feedback || "" : "";
         if (action === "answer") {
           const q = JSON.parse(
             await readFile(path.join(dir(p), "docs/questions.json"), "utf8"),
@@ -1673,7 +1676,7 @@ export function createPackageEngine({
                   pack.manifest.roles.find((r) => r.id === n.role).name,
                   "确认已处理",
                 ),
-                text: `${event.actor || "确认人"}已${action === "reject" ? "提交修改意见" : "确认"}。`,
+                text: `${event.actor || "确认人"}已${action === "reject" ? "提交修改意见" : "确认"}。来源：${event.source === "local" ? "本地工作台" : event.source === "feishu" ? "飞书" : event.source || "项目操作"}。`,
               }),
               n.role,
               true,
