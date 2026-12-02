@@ -14,6 +14,26 @@ export function containerUser(uid = process.getuid?.(), gid = process.getgid?.()
   return `${uid}:${gid}`;
 }
 const migrateScript = "import{DatabaseSync}from'node:sqlite';import{readFileSync,readdirSync}from'node:fs';import path from'node:path';const d=new DatabaseSync(process.env.APP_DB_PATH);const dir=path.dirname(process.env.MIGRATION_PATH);d.exec('CREATE TABLE IF NOT EXISTS __migrations (name TEXT PRIMARY KEY)');for(const name of readdirSync(dir).filter(x=>/^\\d{3}\\.sql$/.test(x)).sort()){if(d.prepare('SELECT 1 FROM __migrations WHERE name=?').get(name))continue;d.exec('BEGIN');try{d.exec(readFileSync(path.join(dir,name),'utf8'));d.prepare('INSERT INTO __migrations(name) VALUES (?)').run(name);d.exec('COMMIT')}catch(e){d.exec('ROLLBACK');throw e}}d.close()";
+const smokeScript = `import { spawn } from 'node:child_process';
+const child = spawn(process.execPath, [process.env.APP_ENTRY], { stdio: ['ignore', 'ignore', 'pipe'] });
+let output = '', exited = false;
+child.stderr.on('data', data => { output = (output + data.toString()).slice(-2000); });
+child.on('exit', () => { exited = true; });
+try {
+  let healthy = false, lastFailure = '服务未启动';
+  for (let attempt = 0; attempt < 20 && !exited; attempt++) {
+    try {
+      const response = await fetch('http://127.0.0.1:' + process.env.PORT + process.env.HEALTH_PATH,
+        { signal: AbortSignal.timeout(1000) });
+      if (response.ok) { healthy = true; break; }
+      lastFailure = '健康检查返回 HTTP ' + response.status;
+    } catch (error) { lastFailure = error.cause?.code || error.message; }
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  if (!healthy) throw Error('应用启动或健康检查失败：' + lastFailure + (output ? '；' + output : ''));
+  console.log('生产模式启动与健康检查通过');
+} finally { child.kill('SIGTERM'); }
+`;
 export async function docker(args, timeoutMs = 120_000) {
   return await new Promise((resolve, reject) => {
     const child = spawn('docker', args, { env: { PATH: process.env.PATH || '', HOME: process.env.HOME || '' }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -44,15 +64,21 @@ export async function verifyApplication(pack, directory) {
   const sourceHashBefore = await sourceHash(appDir);
   const temp = await mkdtemp(path.join(path.resolve(directory), '.app-check-'));
   await chmod(temp, 0o700);
-  const common = ['run', '--rm', '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '64', '--memory', '512m', '--cpus', '1', '--user', containerUser(),
+  const sandbox = ['--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '64', '--memory', '512m', '--cpus', '1', '--user', containerUser(),
     '--mount', `type=bind,src=${appDir},dst=/workspace/${appRoot},readonly`, '--mount', `type=bind,src=${temp},dst=/data`, '--tmpfs', '/tmp:rw,noexec,nosuid,size=64m', '-e', 'APP_DB_PATH=/data/app.sqlite', '-e', `MIGRATION_PATH=/workspace/${app.migration}`, '-e', `PORT=${app.port}`, '--workdir', '/workspace', image];
-  let migration, tests;
+  const common = ['run', '--rm', '--network', 'none', ...sandbox];
+  let migration, tests, smoke;
   try {
     await mkdir(path.join(directory, 'qa'), { recursive: true });
     migration = await docker([...common, 'node', '--input-type=module', '-e', migrateScript], 60_000);
     if (migration.ok) tests = await docker([...common, 'node', '--test', `/workspace/${app.test}`], 120_000);
+    if (migration.ok && tests?.ok) smoke = await docker([
+      'run', '--rm', '--network', 'none', '-e', 'NODE_ENV=production',
+      '-e', `APP_ENTRY=/workspace/${app.entry}`, '-e', `HEALTH_PATH=${app.healthPath}`,
+      ...sandbox, 'node', '--input-type=module', '-e', smokeScript,
+    ], 30_000);
     const sourceHashAfter = await sourceHash(appDir);
-    const report = { status: migration.ok && tests?.ok && sourceHashBefore === sourceHashAfter ? 'pass' : 'revise', source: 'platform-docker', sourceHash: sourceHashAfter, checkedAt: new Date().toISOString(), migration: { ok: migration.ok, output: migration.output }, tests: tests ? { ok: tests.ok, output: tests.output } : { ok: false, output: '迁移失败，测试未运行' } };
+    const report = { status: migration.ok && tests?.ok && smoke?.ok && sourceHashBefore === sourceHashAfter ? 'pass' : 'revise', source: 'platform-docker', sourceHash: sourceHashAfter, checkedAt: new Date().toISOString(), migration: { ok: migration.ok, output: migration.output }, tests: tests ? { ok: tests.ok, output: tests.output } : { ok: false, output: '迁移失败，测试未运行' }, smoke: smoke ? { ok: smoke.ok, output: smoke.output } : { ok: false, output: '迁移或自动测试失败，启动检查未运行' } };
     await writeFile(path.join(directory, 'qa/verification.json'), JSON.stringify(report, null, 2) + '\n');
     return report;
   } finally { await rm(temp, { recursive: true, force: true }); }

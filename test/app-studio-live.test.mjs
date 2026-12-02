@@ -43,6 +43,26 @@ test('应用状态短时复用 Docker 检查，版本变化立即重新检查', 
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test('平台在发布确认前发现应用重复迁移', { skip: !live, timeout: 120_000 }, async () => {
+  const root = await mkdtemp(path.join(process.cwd(), 'data/app-migration-smoke-'));
+  try {
+    await cp('examples/app-studio-demo/app', path.join(root, 'app'), { recursive: true });
+    const file = path.join(root, 'app/server.mjs');
+    const original = await readFile(file, 'utf8');
+    await writeFile(file, original.replace(
+      '  createApp(process.env.APP_DB_PATH).listen',
+      "  const db = new DatabaseSync(process.env.APP_DB_PATH); db.exec('CREATE TABLE registrations (id INTEGER)'); db.close();\n  createApp(process.env.APP_DB_PATH).listen",
+    ));
+    const pack = await loadPackage('team-packages/app-studio');
+    const result = await verifyApplication(pack, root);
+    assert.equal(result.migration.ok, true);
+    assert.equal(result.tests.ok, true);
+    assert.equal(result.smoke.ok, false);
+    assert.match(result.smoke.output, /already exists/);
+    assert.equal(result.status, 'revise');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('筑域 Team Lab 试跑在发布关口通过，部署回执留待真人发布', { skip: !live, timeout: 300_000 }, async () => {
   const root = await mkdtemp(path.join(process.cwd(), 'data/app-trial-live-'));
   try {
@@ -76,7 +96,7 @@ test('筑域 Team Lab 试跑在发布关口通过，部署回执留待真人发�
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('五角色完整应用流程、HTTP、持久化与故障回滚', { skip: !live, timeout: 300_000 }, async () => {
+test('五角色完整应用流程、HTTP、持久化与故障版发布前拦截', { skip: !live, timeout: 300_000 }, async () => {
   const root = await mkdtemp(path.join(process.cwd(), 'data/app-live-'));
   let container;
   try {
@@ -131,7 +151,11 @@ test('五角色完整应用流程、HTTP、持久化与故障回滚', { skip: !l
     assert.equal((await stat(path.join(secondData, 'app.sqlite'))).mode & 0o777, 0o600);
     assert.deepEqual((await (await fetch(app.url + '/api/registrations')).json()).items, [{ name: '验收用户' }]);
     await writeFile(serverFile, original.replace("return send(200, { ok: true });", "return send(process.env.NODE_ENV === 'production' ? 503 : 200, { ok: true });") + '\n// failed release\n');
-    await assert.rejects(deployApplication(source, directory), /健康检查未通过/);
+    const unhealthy = await verifyApplication(source, directory);
+    assert.equal(unhealthy.status, 'revise');
+    assert.equal(unhealthy.smoke.ok, false);
+    assert.match(unhealthy.smoke.output, /HTTP 503/);
+    await assert.rejects(deployApplication(source, directory), /源码与已通过的迁移和测试回执不一致/);
     assert.deepEqual((await (await fetch(app.url + '/api/registrations')).json()).items, [{ name: '验收用户' }]);
     const snapshot = (await engine.snapshot())[0]; assert.equal(snapshot.application.status, 'running');
     assert.equal(snapshot.application.url, app.url);
