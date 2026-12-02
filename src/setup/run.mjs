@@ -3,7 +3,7 @@ import path from 'node:path';
 import { admin, team } from './team.mjs';
 import { readEnv, ensureEnv, updateEnv } from './env-file.mjs';
 import { readProgress, saveProgress } from './progress.mjs';
-import { missingModel, missingBots, missingAdmin, nextStage } from './state.mjs';
+import { missingModel, commentedModelKeys, missingBots, missingAdmin, nextStage } from './state.mjs';
 import { anthropicEnv, checkModel } from './model.mjs';
 import { depsReady, installStatus, pickRegistry, startInstall, waitForInstall, installLogTail } from './install.mjs';
 import { serviceStatus, startService, stopService, pickPort, portsFree, workbenchState, workbenchMessage, workbenchPackageRetry } from './service.mjs';
@@ -227,7 +227,9 @@ export async function runSetup({ root, argv = [], env = process.env, readStdin =
     if (stage === 'model') {
       const missing = missingModel(fileEnv);
       const a = anthropicEnv(env);
+      const commented = commentedModelKeys(readFileSync(envFile, 'utf8'));
       return finish(0, [
+        commented.length ? `检测到 ${commented.join('、')} 写在注释行，配置不会生效；请去掉行首 #。主模型须填写 MODEL_BASE_URL、MODEL_API_KEY、MODEL_NAME。` : null,
         `需要用户：提供模型的${missing.map(k => LABEL[k]).join('、')}（Anthropic 兼容接口，比如火山方舟、DeepSeek）`,
         '密钥可以直接发给助手，也可以由用户自己填进 .env 的 MODEL_API_KEY 后说“填好了”；助手不要复述密钥',
         a.values.MODEL_API_KEY ? `可选：终端里已有 ${a.found.join('、')}（接口地址 ${a.baseUrl ?? '官方默认'}），用户说“沿用”就运行 node setup.mjs --use-anthropic-env` : null,

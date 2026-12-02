@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { missingModel, missingBots, missingAdmin, nextStage } from '../src/setup/state.mjs';
+import { missingModel, commentedModelKeys, missingBots, missingAdmin, nextStage } from '../src/setup/state.mjs';
 import { anthropicEnv, checkModel } from '../src/setup/model.mjs';
 
 const full = {
@@ -13,6 +13,10 @@ const full = {
 test('模板里的占位符算没填', () => {
   assert.deepEqual(missingModel({ MODEL_BASE_URL: 'https://example.com/api/compatible', MODEL_API_KEY: 'xxx', MODEL_NAME: 'xxx' }), ['MODEL_BASE_URL', 'MODEL_API_KEY', 'MODEL_NAME']);
   assert.deepEqual(missingBots({ ...full, FEISHU_DESIGNER_APP_ID: 'cli_xxx' }).map(r => r.key), ['designer']);
+});
+
+test('只提示注释中的模型键名，不回显密钥', () => {
+  assert.deepEqual(commentedModelKeys('# MODEL_PI_API_KEY=sk-secret\n # MODEL_NAME=m1\n# MODEL_PI_API_KEY=again\n'), ['MODEL_PI_API_KEY', 'MODEL_NAME']);
 });
 
 test('阶段按顺序推进', () => {

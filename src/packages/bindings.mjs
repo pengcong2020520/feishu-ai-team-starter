@@ -25,6 +25,8 @@ export function extraCredentials(env, credentials) {
   const result = { ...credentials };
   for (const key of Object.keys(env)) {
     const m = /^FEISHU_([A-Z][A-Z0-9_]+)_APP_ID$/.exec(key); if (!m || m[1] === 'ADMIN') continue;
+    // Older templates copied these placeholders into .env. They are not bots.
+    if (!env[key] || env[key] === 'cli_xxx' || env[key] === 'xxx') continue;
     const role = m[1].toLowerCase().replaceAll('_', '-');
     if (!env[`FEISHU_${m[1]}_APP_SECRET`]) throw Error(`缺少 FEISHU_${m[1]}_APP_SECRET`);
     result[role] = { appId: env[key], appSecret: env[`FEISHU_${m[1]}_APP_SECRET`] };
