@@ -49,6 +49,7 @@ import { applicationView } from "./app-runner.mjs";
 import { runPlatformHook } from "./hooks.mjs";
 import { createProjectState } from "./project-state.mjs";
 import { transitionEvents } from "./project-events.mjs";
+import { eventContext, recentDiscussion } from "./context.mjs";
 
 const automaticReviewPolicy =
   "本项目创建者已选择平台自动审核模式：工作流的非问答确认关口由独立自动审核执行，审核通过后由平台写入 source=auto-review 的正式关口记录。这是已获授权的执行模式，不是跳过关口。包内一般的“等待用户/真人确认”措辞在这些关口按本模式执行；专业内容要求、问答补充、文件契约及对外发布授权不变。不能仅因缺少人工点击而拒绝合格交付，也不能假称真人已阅读。只有实际内容/依据不足才拒绝。";
@@ -1867,20 +1868,14 @@ export function createPackageEngine({
             text: "正在回复项目讨论",
           });
           // 评论由后台同步；群聊不等待逐份联网拉文档，也不强迫模型先读整份历史。
-          const recent = ((await recorder?.list(p.chatId, { limit: 80 })) || [])
-            .filter(
-              (r) =>
-                r.kind === "user" ||
-                r.kind === "text" ||
-                r.card?.title.endsWith("· 回复") ||
-                r.card?.title.includes("· 讨论｜"),
-            )
-            .slice(-12)
-            .map(
-              (r) =>
-                `${r.actor || r.role || "同事"}：${String(r.text || r.card?.text.join("\n") || "").slice(0, 1200)}`,
-            )
-            .join("\n");
+          const discussion = ((await recorder?.list(p.chatId, { limit: 80 })) || [])
+            .filter(r => r.kind === 'user' || r.kind === 'text' ||
+              r.card?.title?.endsWith('· 回复') || r.card?.title?.includes('· 讨论｜'))
+            .slice(-6);
+          const recent = `项目关键事件：\n${eventContext(p, stateStore.recentEvents(p.id), {
+            role, question: event.text,
+            recentIds: [...discussion.map(row => row.messageId), event.messageId],
+          })}\n最近讨论：\n${recentDiscussion(discussion)}`;
           const current = nodeFor(pack, p),
             currentTask = taskLabel(pack, p),
             mayStart =
@@ -2085,14 +2080,11 @@ export function createPackageEngine({
               explicit ||
               reference?.role ||
               (focus && Date.now() - focus.at < 600000 ? focus.role : null);
-            const recent = rows
-              .filter((r) => r.kind === "user" || r.kind === "text")
-              .slice(-12)
-              .map(
-                (r) =>
-                  `${r.actor || r.role || "成员"}：${String(r.text || "").slice(0, 1000)}`,
-              )
-              .join("\n");
+            const discussion = rows.filter(r => r.kind === 'user' || r.kind === 'text').slice(-6);
+            const recent = `项目关键事件：\n${eventContext(p, stateStore.recentEvents(p.id), {
+              question: event.text,
+              recentIds: [...discussion.map(row => row.messageId), event.messageId],
+            })}\n最近讨论：\n${recentDiscussion(discussion, { routing: true, maxChars: 320 })}`;
             const assessedStamp = contextStamp(p);
             const definition = await roleDefinition(pack, coordinator, root);
             definition.write = [];
