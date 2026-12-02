@@ -313,6 +313,15 @@ test('角色机器人一对一绑定、跨团队复用；同应用不能重复�
   assert.throws(()=>extraCredentials({...env,FEISHU_OTHER_APP_ID:'one',FEISHU_OTHER_APP_SECRET:'fake'},{}),/多个机器人/);
 }));
 
+test('团队包模式不把旧模板占位符连接为三个同名机器人', () => {
+  const credentials = extraCredentials({
+    FEISHU_PRODUCT_APP_ID: 'cli_xxx', FEISHU_PRODUCT_APP_SECRET: 'xxx',
+    FEISHU_DESIGNER_APP_ID: 'cli_xxx', FEISHU_DESIGNER_APP_SECRET: 'xxx',
+    FEISHU_DEVELOPER_APP_ID: 'cli_xxx', FEISHU_DEVELOPER_APP_SECRET: 'xxx',
+  }, {});
+  assert.deepEqual(credentials, {});
+});
+
 test('真实装配与 HTTP 工作台：动态团队建项、同源保护和安全产物接口', () => fixture(async root => {
   const lock=await installPackage('examples/team-package',root);
   const transport=()=>({sendText:async()=>{},sendCard:async()=>{},patchCard:async()=>{},listChats:async()=>[]});

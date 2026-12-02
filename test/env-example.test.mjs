@@ -8,4 +8,5 @@ test('.env 模板带 PREVIEW_PORT，不写死部署用的地址', () => {
   const env = parseEnv(readFileSync('.env.example', 'utf8'));
   assert.equal(env.PREVIEW_PORT, '4870');
   for (const name of ['PUBLIC_WORKBENCH_BASE', 'PUBLIC_PREVIEW_BASE', 'PREVIEW_HOST']) assert.equal(env[name], undefined, `${name} 只该在部署时设置`);
+  for (const role of ['PRODUCT', 'DESIGNER', 'DEVELOPER']) assert.equal(env[`FEISHU_${role}_APP_ID`], undefined);
 });

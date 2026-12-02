@@ -85,6 +85,15 @@ test('本地选择后继续模型与后台依赖安装', async () => {
   const result=await run(root,[],{deps});assert.match(result.text,/接口地址、密钥、模型名/);assert.equal(calls.install,1);
 });
 
+test('模型写进注释行时提示键名，不显示密钥', async () => {
+  const root = setupRoot('# MODEL_PI_API_KEY=sk-secret-from-comment\n');
+  const { deps } = fakes();
+  const result = await run(root, [], { deps });
+  assert.match(result.text, /写在注释行/);
+  assert.match(result.text, /MODEL_PI_API_KEY/);
+  assert.doesNotMatch(result.text, /sk-secret-from-comment/);
+});
+
 test('转服务器前必须停用本地实例；选远端后 resume 和增补扫码不能启动本机', async () => {
   const root = setupRoot(MODEL+BOTS);
   const { deps } = fakes({ managedService: () => ({ platform: 'darwin', scope: '登录后自启' }) });
