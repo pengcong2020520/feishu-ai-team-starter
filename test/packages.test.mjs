@@ -478,8 +478,9 @@ test('确认记录保留真实入口和关口，不生成真人已阅读声明',
   const lock=await installPackage('examples/team-package',root);
   const engine=createPackageEngine({root,recorder:createRecorder(root),agent:fake});
   let p=await engine.create({package:lock,text:'确认来源'});p=await engine.waitForIdle(p.id);
-  await press(engine,p,'confirm',{source:'admin',actor:'AI 管理员助手（代你）'});p=await engine.waitForIdle(p.id);
+  await press(engine,p,'confirm',{source:'admin',actor:'AI 管理员助手（代你）',feedback:'上一个关口的修改草稿'});p=await engine.waitForIdle(p.id);
   const evidence=await engine.evidence(p.id);assert.equal(evidence.approvals.length,1);assert.equal(evidence.approvals[0].stage,'scope');assert.equal(evidence.approvals[0].source,'admin');assert.equal(evidence.approvals[0].action,'confirm');assert.ok(evidence.approvals[0].at);
+  assert.equal(evidence.approvals[0].feedback,'');
   assert.equal(evidence.approvals[0].humanReviewed,undefined);
 }));
 test('TradingAgents 的五角色十六技能保留上游许可及原文，角色插件均可构建', () => fixture(async root => {
