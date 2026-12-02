@@ -177,7 +177,7 @@ export function createFeishu({ credentials, onMessage, onAction, onDiscussion, o
       connecting.set(role, job);
       try { await job; } finally { connecting.delete(role); }
     },
-    close() { for (const socket of sockets) socket.close(); },
+    close() { for (const socket of sockets) socket.close(); connected.clear(); sockets.length = 0; },
   };
   return api;
 }

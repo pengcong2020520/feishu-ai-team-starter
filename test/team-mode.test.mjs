@@ -84,7 +84,7 @@ test('团队服务可在未配置旧三机器人时启动独立团队包模式',
     const output = await new Promise((resolve, reject) => {
       let text = '';
       const timer = setTimeout(() => reject(Error(`启动超时：${text}`)), 5000);
-      const append = chunk => { text += chunk.toString(); if (text.includes('0 个机器人已连上飞书') && text.includes('开放团队包独立版')) { clearTimeout(timer); resolve(text); } };
+      const append = chunk => { text += chunk.toString(); if (text.includes('启动时已有 0 个机器人连接飞书') && text.includes('开放团队包独立版')) { clearTimeout(timer); resolve(text); } };
       child.stdout.on('data', append); child.stderr.on('data', append);
       child.on('exit', code => { clearTimeout(timer); reject(Error(`服务退出 ${code}：${text}`)); });
     });
