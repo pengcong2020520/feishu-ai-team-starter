@@ -163,7 +163,7 @@
       "skills": [
         "bug-fix"
       ],
-      "prompt": "根据架构复核记录修改代码并补回归测试。",
+      "prompt": "读取最新架构复核、测试或发布回执，根据实际失败原因修复代码并补回归测试。",
       "outputs": [
         "server",
         "database",
@@ -218,6 +218,14 @@
         "deployment"
       ],
       "next": "accept",
+      "route": {
+        "artifact": "deployment",
+        "field": "status",
+        "cases": {
+          "pass": "accept",
+          "revise": "repair"
+        }
+      },
       "validator": "app-deployment"
     },
     {

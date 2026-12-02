@@ -26,7 +26,6 @@ export async function runPlatformHook({ project, node, pack, directory, save, ru
   if (!receipt || !['pass', 'revise'].includes(receipt.status) || receipt.source !== 'platform-docker') {
     throw Error('平台 Hook 没有返回有效回执');
   }
-  if (node.validator === 'app-deployment' && receipt.status !== 'pass') throw Error('应用发布未成功');
   project.hooks[key] = { ...receipt, hook: node.validator };
   try { await save(); } catch (error) { delete project.hooks[key]; throw error; }
   return receipt;

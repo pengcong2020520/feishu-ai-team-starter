@@ -3,7 +3,7 @@
   "runtime": "feishu-team/1",
   "id": "app-studio",
   "name": "筑域 · 应用开发团队",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "五角色按规格、架构、实现、复核、测试与本机发布协作，交付 Node.js 前后端和 SQLite 数据库应用。",
   "author": "Feishu AI Team contributors",
   "license": "MIT; upstream notices apply",
