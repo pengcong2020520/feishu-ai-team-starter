@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync, backup } from 'node:sqlite';
 import { safeFile } from './store.mjs';
+import { applicationEnv } from './app-config.mjs';
 
 const image = 'node@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54';
 const maxOutput = 16_000;
@@ -62,10 +63,12 @@ export async function verifyApplication(pack, directory) {
   await ensureImage();
   const appRoot = app.entry.split('/')[0], appDir = path.resolve(directory, appRoot);
   const sourceHashBefore = await sourceHash(appDir);
+  const appEnv = await applicationEnv(directory);
+  const scrub = value => appEnv.secrets.reduce((text, secret) => text.replaceAll(secret, '[已隐藏]'), value || '');
   const temp = await mkdtemp(path.join(path.resolve(directory), '.app-check-'));
   await chmod(temp, 0o700);
   const sandbox = ['--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '64', '--memory', '512m', '--cpus', '1', '--user', containerUser(),
-    '--mount', `type=bind,src=${appDir},dst=/workspace/${appRoot},readonly`, '--mount', `type=bind,src=${temp},dst=/data`, '--tmpfs', '/tmp:rw,noexec,nosuid,size=64m', '-e', 'APP_DB_PATH=/data/app.sqlite', '-e', `MIGRATION_PATH=/workspace/${app.migration}`, '-e', `PORT=${app.port}`, '--workdir', '/workspace', image];
+    '--mount', `type=bind,src=${appDir},dst=/workspace/${appRoot},readonly`, '--mount', `type=bind,src=${temp},dst=/data`, '--tmpfs', '/tmp:rw,noexec,nosuid,size=64m', ...appEnv.args, '-e', 'APP_DB_PATH=/data/app.sqlite', '-e', `MIGRATION_PATH=/workspace/${app.migration}`, '-e', `PORT=${app.port}`, '--workdir', '/workspace', image];
   const common = ['run', '--rm', '--network', 'none', ...sandbox];
   let migration, tests, smoke;
   try {
@@ -78,7 +81,7 @@ export async function verifyApplication(pack, directory) {
       ...sandbox, 'node', '--input-type=module', '-e', smokeScript,
     ], 30_000);
     const sourceHashAfter = await sourceHash(appDir);
-    const report = { status: migration.ok && tests?.ok && smoke?.ok && sourceHashBefore === sourceHashAfter ? 'pass' : 'revise', source: 'platform-docker', sourceHash: sourceHashAfter, checkedAt: new Date().toISOString(), migration: { ok: migration.ok, output: migration.output }, tests: tests ? { ok: tests.ok, output: tests.output } : { ok: false, output: '迁移失败，测试未运行' }, smoke: smoke ? { ok: smoke.ok, output: smoke.output } : { ok: false, output: '迁移或自动测试失败，启动检查未运行' } };
+    const report = { status: migration.ok && tests?.ok && smoke?.ok && sourceHashBefore === sourceHashAfter ? 'pass' : 'revise', source: 'platform-docker', sourceHash: sourceHashAfter, configHash: appEnv.hash, checkedAt: new Date().toISOString(), migration: { ok: migration.ok, output: scrub(migration.output) }, tests: tests ? { ok: tests.ok, output: scrub(tests.output) } : { ok: false, output: '迁移失败，测试未运行' }, smoke: smoke ? { ok: smoke.ok, output: scrub(smoke.output) } : { ok: false, output: '迁移或自动测试失败，启动检查未运行' } };
     await writeFile(path.join(directory, 'qa/verification.json'), JSON.stringify(report, null, 2) + '\n');
     return report;
   } finally { await rm(temp, { recursive: true, force: true }); }
@@ -113,19 +116,27 @@ async function waitHealthy(url, healthPath) {
   return false;
 }
 
-export async function deployApplication(pack, directory, { verification } = {}) {
+export async function deployApplication(pack, directory, { verification, retestSupported = false } = {}) {
   const app = pack.manifest.application;
   if (!app) throw Error('团队包没有声明应用运行契约');
   const appRoot = app.entry.split('/')[0], source = path.resolve(directory, appRoot);
   const before = await sourceHash(source);
+  const appEnv = await applicationEnv(directory);
+  const scrub = value => appEnv.secrets.reduce((text, secret) => text.replaceAll(secret, '[已隐藏]'), value || '');
   const test = verification || await verifyApplication(pack, directory);
   if (test.status !== 'pass' || test.source !== 'platform-docker' || test.sourceHash !== before) throw Error('应用源码与已通过的迁移和测试回执不一致，请重新验证');
+  if ((test.configHash || createHash('sha256').update('').digest('hex')) !== appEnv.hash) {
+    const report = { status: retestSupported ? 'retest' : 'revise', source: 'platform-docker', hash: before, checkedAt: new Date().toISOString(), error: '应用配置已变化，需要重新测试并确认部署' };
+    await mkdir(path.join(directory, 'release'), { recursive: true });
+    await writeFile(path.join(directory, 'release/deployment.json'), JSON.stringify(report, null, 2) + '\n');
+    return report;
+  }
   const hash = before;
   const base = path.resolve(directory, '.app-releases');
   const currentFile = path.join(base, 'current.json');
   applicationViews.delete(path.resolve(directory));
   let previous = null; try { previous = JSON.parse(await readFile(currentFile, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  if (previous?.hash === hash && await containerStatus(previous.container)) {
+  if (previous?.hash === hash && previous.configHash === appEnv.hash && await containerStatus(previous.container)) {
     previous.url = `http://127.0.0.1:${await containerPort(previous.container, app.port)}`;
     if (!await waitHealthy(previous.url, app.healthPath)) throw Error('当前应用未通过健康检查');
     await writeFile(path.join(directory, 'release/deployment.json'), JSON.stringify(previous, null, 2) + '\n');
@@ -151,7 +162,7 @@ export async function deployApplication(pack, directory, { verification } = {}) 
       await chmod(path.join(data, 'app.sqlite'), 0o600);
     }
     const common = ['--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '64', '--memory', '512m', '--cpus', '1', '--user', containerUser(),
-      '--mount', `type=bind,src=${snapshot},dst=/workspace/${appRoot},readonly`, '--mount', `type=bind,src=${data},dst=/data`, '--tmpfs', '/tmp:rw,noexec,nosuid,size=64m', '-e', 'APP_DB_PATH=/data/app.sqlite', '-e', `MIGRATION_PATH=/workspace/${app.migration}`, '-e', `PORT=${app.port}`, '--workdir', '/workspace'];
+      '--mount', `type=bind,src=${snapshot},dst=/workspace/${appRoot},readonly`, '--mount', `type=bind,src=${data},dst=/data`, '--tmpfs', '/tmp:rw,noexec,nosuid,size=64m', ...appEnv.args, '-e', 'APP_DB_PATH=/data/app.sqlite', '-e', `MIGRATION_PATH=/workspace/${app.migration}`, '-e', `PORT=${app.port}`, '--workdir', '/workspace'];
     const migrate = await docker(['run', '--rm', '--network', 'none', ...common, image, 'node', '--input-type=module', '-e', migrateScript], 60_000);
     if (!migrate.ok) { applicationFailure = migrate.code === 1 && !migrate.timedOut; throw Error('部署迁移失败：' + migrate.output); }
     const hostPort = previous?.url ? Number(new URL(previous.url).port) : null;
@@ -161,7 +172,7 @@ export async function deployApplication(pack, directory, { verification } = {}) 
     const port = await containerPort(name, app.port);
     const url = `http://127.0.0.1:${port}`;
     if (!await waitHealthy(url, app.healthPath)) { applicationFailure = true; throw Error('新版本健康检查未通过'); }
-    const report = { status: 'pass', source: 'platform-docker', hash, container: name, data, url, checkedAt: new Date().toISOString() };
+    const report = { status: 'pass', source: 'platform-docker', hash, configHash: appEnv.hash, container: name, data, url, checkedAt: new Date().toISOString() };
     await mkdir(path.join(directory, 'release'), { recursive: true });
     await writeFile(path.join(directory, 'release/deployment.json'), JSON.stringify(report, null, 2) + '\n');
     await writeFile(currentFile, JSON.stringify(report, null, 2) + '\n');
@@ -180,11 +191,21 @@ export async function deployApplication(pack, directory, { verification } = {}) 
     }
     await rm(release, { recursive: true, force: true });
     if (!applicationFailure) throw error;
-    const report = { status: 'revise', source: 'platform-docker', hash, checkedAt: new Date().toISOString(), error: error.message.slice(0, 2000) };
+    const report = { status: 'revise', source: 'platform-docker', hash, checkedAt: new Date().toISOString(), error: scrub(error.message).slice(0, 2000) };
     await mkdir(path.join(directory, 'release'), { recursive: true });
     await writeFile(path.join(directory, 'release/deployment.json'), JSON.stringify(report, null, 2) + '\n');
     return report;
   }
+}
+
+export async function reconfigureApplication(pack, directory) {
+  let current;
+  try { current = JSON.parse(await readFile(path.join(directory, '.app-releases/current.json'), 'utf8')); }
+  catch (error) { if (error.code === 'ENOENT') return { applied: false }; throw error; }
+  const appRoot = pack.manifest.application.entry.split('/')[0];
+  if (current.hash !== await sourceHash(path.resolve(directory, appRoot))) throw Error('应用源码已变化，请先回到工作流完成测试和发布');
+  const result = await deployApplication(pack, directory);
+  return { applied: result.status === 'pass', status: result.status, error: result.error };
 }
 
 const applicationViews = new Map();

@@ -74,6 +74,7 @@ button.role-chip:hover { color:var(--blue); background:#f2f5fb; }
 .current-controls .actions { margin:8px 0 0; gap:7px; align-items:center; }
 .current-controls input[data-draft=feedback] { flex:1; min-width:130px; width:auto; font-size:13px; height:34px; padding:6px 9px; }
 .current-controls .actions button { padding:6px 11px; white-space:nowrap; }
+.artifact-item input[aria-label^="应用"] { display:block; width:100%; margin-top:8px; }
 .composer { padding:8px 10px; gap:7px; }
 .composer textarea { min-height:38px; padding:8px; }
 .recipient-avatar { display:inline-flex; }

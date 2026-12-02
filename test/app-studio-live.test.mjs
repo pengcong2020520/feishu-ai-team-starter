@@ -7,7 +7,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { installPackage } from '../src/packages/store.mjs';
 import { createPackageEngine } from '../src/packages/engine.mjs';
 import { createRecorder } from '../src/workbench/recorder.mjs';
-import { applicationView, containerUser, deployApplication, docker, verifyApplication } from '../src/packages/app-runner.mjs';
+import { applicationView, containerUser, deployApplication, docker, reconfigureApplication, verifyApplication } from '../src/packages/app-runner.mjs';
+import { changeApplicationConfig } from '../src/packages/app-config.mjs';
 import { loadPackage } from '../src/packages/store.mjs';
 import { createTeamLab } from '../src/admin/team-lab.mjs';
 import { runTeamTrial } from '../src/admin/team-trial-worker.mjs';
@@ -84,6 +85,45 @@ test('发布库特有的迁移冲突返回修复回执并恢复旧版', { skip: 
     assert.equal(restored.status, 'running');
     assert.equal(JSON.parse(await readFile(path.join(root, '.app-releases/current.json'), 'utf8')).container, first.container);
     assert.equal((await fetch(restored.url + '/health')).status, 200);
+  } finally {
+    if (container) await docker(['rm', '-f', container], 15_000);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('项目密钥从配置文件进入应用，变更后重测并切换容器', { skip: !live, timeout: 120_000 }, async () => {
+  const root = await mkdtemp(path.join(process.cwd(), 'data/app-secret-'));
+  const projectId = '12345678-1234-1234-1234-123456789abc';
+  const directory = path.join(root, 'workspace', projectId);
+  let container;
+  try {
+    await mkdir(directory, { recursive: true });
+    await cp('examples/app-studio-demo/app', path.join(directory, 'app'), { recursive: true });
+    const file = path.join(directory, 'app/server.mjs');
+    const original = await readFile(file, 'utf8');
+    await writeFile(file, original.replace(
+      "if (req.method === 'GET' && req.url === '/health')",
+      "if (req.method === 'GET' && req.url === '/config-check') return send(200, { rotated: process.env.APPROVER_SECRET === 'rotated-value' });\n      if (req.method === 'GET' && req.url === '/health')",
+    ));
+    const pack = await loadPackage('team-packages/app-studio');
+    await changeApplicationConfig(root, projectId, 'APPROVER_SECRET', 'initial-value');
+    const verified = await verifyApplication(pack, directory);
+    assert.equal(verified.status, 'pass');
+    const first = await deployApplication(pack, directory, { verification: verified });
+    container = first.container;
+    assert.equal((await (await fetch(first.url + '/config-check')).json()).rotated, false);
+    await changeApplicationConfig(root, projectId, 'APPROVER_SECRET', 'rotated-value');
+    const stale = await deployApplication(pack, directory, { verification: verified, retestSupported: true });
+    assert.equal(stale.status, 'retest');
+    assert.equal(JSON.parse(await readFile(path.join(directory, '.app-releases/current.json'), 'utf8')).container, first.container);
+    const applied = await reconfigureApplication(pack, directory);
+    assert.equal(applied.applied, true);
+    const current = JSON.parse(await readFile(path.join(directory, '.app-releases/current.json'), 'utf8'));
+    container = current.container;
+    assert.notEqual(current.container, first.container);
+    assert.equal((await (await fetch(current.url + '/config-check')).json()).rotated, true);
+    assert.ok(!(await readFile(path.join(directory, 'qa/verification.json'), 'utf8')).includes('rotated-value'));
+    assert.ok(!(await readFile(path.join(directory, 'release/deployment.json'), 'utf8')).includes('rotated-value'));
   } finally {
     if (container) await docker(['rm', '-f', container], 15_000);
     await rm(root, { recursive: true, force: true });

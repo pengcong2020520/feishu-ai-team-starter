@@ -223,7 +223,8 @@
         "field": "status",
         "cases": {
           "pass": "accept",
-          "revise": "repair"
+          "revise": "repair",
+          "retest": "verification"
         }
       },
       "validator": "app-deployment"
