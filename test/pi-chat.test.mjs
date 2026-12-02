@@ -36,6 +36,9 @@ test('Pi 聊天只读工具按项目与角色隔离，软链接不能跨项目',
 
 test('Pi 聊天结果结构受限，成功时保留用量', () => fixture(async ({ root, a }) => {
   assert.throws(() => parsePiChat('{"reply":"好","proposal":{"action":"none","detail":""},"approved":true}'), /字段/);
+  assert.equal(parsePiChat('```json\n{"reply":"有 {括号} 和 \\"引号\\"","proposal":{"action":"none","detail":""}}\n```\n补充说明').reply, '有 {括号} 和 "引号"');
+  assert.throws(() => parsePiChat('{"reply":"好","proposal":{"action":"none","detail":""},"approved":true}\n多余文本'), /字段/);
+  assert.throws(() => parsePiChat('{"reply":"不完整"'), /JSON|Expected/);
   const result = await runPiChat({ runtimeRoot: root, projectDir: a, definition, prompt: '请回答', outputSchema: chatSchema,
     env: { MODEL_BASE_URL: 'https://example.test', MODEL_API_KEY: 'placeholder', MODEL_NAME: 'example' },
     makeAgent: () => ({ prompt: async () => {}, abort() {}, state: { messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: '{"reply":"甲项目正常","proposal":{"action":"none","detail":""}}' }], usage: { input: 10, output: 5, cacheRead: 2, cacheWrite: 0, cost: { total: 0.001 } } }] } }) });
@@ -43,4 +46,14 @@ test('Pi 聊天结果结构受限，成功时保留用量', () => fixture(async 
   assert.equal(result.structured.reply, '甲项目正常');
   assert.equal(result.stats.inputTokens, 10);
   assert.equal(result.stats.costUsd, 0.001);
+}));
+
+test('Pi 聊天超时明确阻止 SDK 重跑', () => fixture(async ({ root, a }) => {
+  let aborted = false;
+  const result = await runPiChat({ runtimeRoot: root, projectDir: a, definition, prompt: '请回答', outputSchema: chatSchema, timeoutMs: 5,
+    env: { MODEL_BASE_URL: 'https://example.test', MODEL_API_KEY: 'placeholder', MODEL_NAME: 'example' },
+    makeAgent: () => ({ prompt: () => new Promise(() => {}), abort() { aborted = true; }, state: { messages: [] } }) });
+  assert.equal(result.ok, false);
+  assert.equal(result.timedOut, true);
+  assert.equal(aborted, true);
 }));
