@@ -18,6 +18,20 @@ export function createProjectState(root) {
     db.exec('CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, payload TEXT NOT NULL)');
     db.exec('CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, payload TEXT NOT NULL)');
     db.exec('CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    db.exec(`CREATE TABLE IF NOT EXISTS project_events (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id TEXT NOT NULL,
+      event_key TEXT NOT NULL,
+      type TEXT NOT NULL,
+      at TEXT NOT NULL,
+      actor TEXT,
+      authority TEXT,
+      source TEXT,
+      ref TEXT,
+      data TEXT NOT NULL,
+      UNIQUE(project_id, event_key)
+    )`);
+    db.exec('CREATE INDEX IF NOT EXISTS project_events_project_seq ON project_events(project_id, seq)');
     return db;
   };
   return {
@@ -43,15 +57,36 @@ export function createProjectState(root) {
         requests: Object.fromEntries(connection.prepare('SELECT id,payload FROM requests').all().map(row => [row.id, JSON.parse(row.payload)])),
       };
     },
-    put(item, requestId, requestValue) {
+    put(item, requestId, requestValue, events = []) {
       const connection = open();
       connection.exec('BEGIN IMMEDIATE');
       try {
         connection.prepare('INSERT INTO projects(id,payload) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload').run(item.id, JSON.stringify(item));
         if (requestId) connection.prepare('INSERT INTO requests(id,payload) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload').run(requestId, JSON.stringify(requestValue));
+        for (const event of events) insertEvent(connection, item.id, event);
         connection.exec('COMMIT');
       } catch (error) { connection.exec('ROLLBACK'); throw error; }
     },
+    appendEvent(projectId, event) { return insertEvent(open(), projectId, event); },
+    events(projectId, { after = 0, limit = 100 } = {}) {
+      if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 500)
+        throw Error('事件游标无效');
+      return open().prepare(`SELECT seq, project_id AS projectId, type, at, actor, authority,
+        source, ref, data FROM project_events WHERE project_id = ? AND seq > ? ORDER BY seq LIMIT ?`)
+        .all(projectId, after, limit).map(row => ({ ...row, data: JSON.parse(row.data) }));
+    },
     close() { db?.close(); db = null; },
   };
+}
+
+function insertEvent(connection, projectId, event) {
+  if (!projectId || !event?.type || !event?.key) throw Error('项目事件缺少标识');
+  const result = connection.prepare(`INSERT OR IGNORE INTO project_events
+    (project_id,event_key,type,at,actor,authority,source,ref,data)
+    VALUES (?,?,?,?,?,?,?,?,?)`).run(
+    projectId, event.key, event.type, event.at || new Date().toISOString(),
+    event.actor || null, event.authority || null, event.source || null,
+    event.ref || null, JSON.stringify(event.data || {}),
+  );
+  return result.changes > 0;
 }

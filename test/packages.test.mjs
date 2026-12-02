@@ -39,6 +39,33 @@ const fake = async args => {
 };
 const press = async (engine, p, action, extra = {}) => engine.action({ chatId: p.chatId, value: { action: `package_${action}`, projectId: p.id, stage: p.stage, cardId: p.cardId }, ...extra });
 
+test('团队包引擎把正式任务与阶段变化记入项目事件账本', () => fixture(async root => {
+  const lock = await installPackage('examples/team-package', root);
+  const engine = createPackageEngine({ root, recorder: createRecorder(root), agent: fake });
+  let project = await engine.create({ package: lock, text: '编写简报' });
+  project = await engine.waitForIdle(project.id);
+  const events = await engine.events(project.id);
+  assert.ok(events.some(event => event.type === 'project.created'));
+  assert.ok(events.some(event => event.type === 'task.completed' && event.actor === 'writer'));
+  assert.ok(events.some(event => event.type === 'stage.changed'));
+  assert.ok(events.every(event => event.projectId === project.id));
+}));
+
+test('飞书入站事件按消息 ID 去重，并只进入所属项目', () => fixture(async root => {
+  const lock = await installPackage('examples/team-package', root);
+  const engine = createPackageEngine({ root, recorder: createRecorder(root), agent: fake });
+  const first = await engine.create({ package: lock, text: '甲项目' });
+  const second = await engine.create({ package: lock, text: '乙项目' });
+  await engine.waitForIdle(first.id);
+  await engine.waitForIdle(second.id);
+  const event = { chatId: first.chatId, source: 'feishu', messageId: 'm1',
+    actor: '负责人', authority: 'administrator', text: '把甲项目标题改短' };
+  assert.equal(await engine.ingestDiscussion(event), true);
+  assert.equal(await engine.ingestDiscussion(event), false);
+  assert.equal((await engine.events(first.id)).filter(item => item.type === 'message.received').length, 1);
+  assert.equal((await engine.events(second.id)).filter(item => item.type === 'message.received').length, 0);
+}));
+
 test('看板复用已校验的包，工作流动作仍重新核对锁定摘要', () => fixture(async root => {
   const lock = await installPackage('examples/team-package', root);
   const engine = createPackageEngine({ root, agent: fake });
