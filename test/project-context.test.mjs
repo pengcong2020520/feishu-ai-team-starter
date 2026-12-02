@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { eventContext, recentDiscussion } from '../src/packages/context.mjs';
+import { eventContext, recentDiscussion, taskBrief } from '../src/packages/context.mjs';
 
 test('每轮只带有限的近期对话，旧消息仍可由事件引用找回', () => {
   const rows = Array.from({ length: 12 }, (_, i) => ({ kind: 'user', messageId: `m${i}`,
@@ -15,6 +15,18 @@ test('每轮只带有限的近期对话，旧消息仍可由事件引用找回',
     { question: '蓝色海豚的代号是什么', recentIds: ['m11'] });
   assert.match(context, /蓝色海豚是本项目代号/);
   assert.match(context, /消息 old/);
+});
+
+test('正式任务简报保留当前决定与原文入口，长度不随全部讨论线性增长', () => {
+  const rows = Array.from({ length: 80 }, (_, i) => ({ kind: 'user', text: `第 ${i} 次讨论 ${'详细内容'.repeat(50)}` }));
+  const project = { id: 'p1', name: '海豚项目', stage: 'writing', demand: '写一篇文章',
+    feedback: '标题改短', approvals: [{ id: 'a1', stage: 'scope', action: 'confirm', actor: '负责人', source: 'feishu' }] };
+  const brief = taskBrief(project, { name: '起草', role: 'writer', prompt: '写文章' }, [], rows);
+  assert.match(brief, /标题改短/);
+  assert.match(brief, /负责人/);
+  assert.match(brief, /context\/discussion.md/);
+  assert.doesNotMatch(brief, /第 0 次讨论/);
+  assert.ok(brief.length < 5000);
 });
 
 test('确认记录保留来源，按角色选择补充，旧记录可按文件回查', () => {
