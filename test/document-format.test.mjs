@@ -33,6 +33,7 @@ test('统一发布规则检查主标题、正文与重复段落，保留专业�
   const linked = '# [产品说明](https://example.com/' + 'a'.repeat(90) + ')\n\n正文';
   assert.deepEqual(validatePublishedDocument(linked), []);
   assert.equal(formatDocument(linked).title, '产品说明');
+  assert.equal(formatDocument('# 带尾标记的标题 ###\n\n正文').title, '带尾标记的标题');
   const codeFirst = '```md\n# 示例标题\n```\n\n# 实际文档标题\n\n正文';
   assert.deepEqual(validatePublishedDocument(codeFirst), []);
   assert.equal(formatDocument(codeFirst).title, '实际文档标题');
