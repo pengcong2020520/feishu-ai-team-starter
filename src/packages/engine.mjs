@@ -48,6 +48,7 @@ import { createDocumentSync } from "./documents.mjs";
 import { applicationView } from "./app-runner.mjs";
 import { runPlatformHook } from "./hooks.mjs";
 import { createProjectState } from "./project-state.mjs";
+import { createDiscussionSync } from "../projects/discussion.mjs";
 import { transitionEvents } from "./project-events.mjs";
 import { eventContext, recentDiscussion, taskBrief } from "./context.mjs";
 
@@ -122,6 +123,7 @@ export function createPackageEngine({
   workbenchBase = "http://127.0.0.1:4870",
 } = {}) {
   const stateStore = createProjectState(root);
+  const syncDiscussion = createDiscussionSync({ root, recorder });
   let state = { projects: [], requests: {} },
     writes = Promise.resolve();
   const persisted = new Map();
@@ -251,20 +253,10 @@ export function createPackageEngine({
     );
     if (projects) await projects.syncContext(p);
     else {
-      await writeFile(
-        path.join(dir(p), "context/discussion.md"),
-        "# 项目讨论\n\n" +
-          (
-            (await recorder?.list(p.chatId, {
-              limit: Number.MAX_SAFE_INTEGER,
-            })) || []
-          )
-            .map(
-              (r) =>
-                `${r.actor || r.role || "系统"}：${r.text || r.card?.title || r.action || ""}`,
-            )
-            .join("\n"),
-      );
+      if (recorder) await syncDiscussion(p, {
+        header: `# 项目讨论\n\n项目：${p.name}\n目标：${p.demand}`,
+        visible: row => `${row.actor || row.role || '系统'}：${row.text || row.card?.title || row.action || ''}`,
+      });
       await atomicJson(path.join(dir(p), "context/project.json"), {
         id: p.id,
         name: p.name,
