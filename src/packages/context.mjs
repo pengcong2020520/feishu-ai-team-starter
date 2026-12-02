@@ -34,9 +34,14 @@ export function eventContext(project, events, { role, question = '', recentIds =
       `${String(item.text || '').slice(0, 260)}（${item.confirmedBy || '负责人'}确认）`).join('；'));
     if (inputs.length > 3) lines.push(`另有 ${inputs.length - 3} 条已确认补充；需要核对时读取 context/confirmed-inputs.json。`);
   }
-  const milestones = events.filter(item => item.type === 'task.completed').slice(-3);
+  // The event query is deliberately bounded. The project snapshot remains the
+  // source of truth when a busy group has moved older task events out of view.
+  const milestones = (project.history?.length
+    ? project.history.slice(-3).map(item => ({ node: item.node || item.task, outputs: item.outputs }))
+    : events.filter(item => item.type === 'task.completed').slice(-3)
+      .map(item => ({ node: item.data.node || item.ref, outputs: item.data.outputs })));
   if (milestones.length) lines.push('已完成节点：' + milestones.map(item =>
-    `${item.data.node || item.ref}→${(item.data.outputs || []).join('、') || '无文件'}`).join('；'));
+    `${item.node}→${(item.outputs || []).join('、') || '无文件'}`).join('；'));
   const excluded = new Set(recentIds.filter(Boolean));
   const query = words(question);
   const older = events.filter(item => item.type === 'message.received' &&
