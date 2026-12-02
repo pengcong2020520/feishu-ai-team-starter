@@ -25,12 +25,19 @@ test('近期读取跨大行保持完整；增量讨论在重启和改名后不�
     await recorder.add(chatId, { kind: 'user', messageId: 'new', text: '新增讨论' });
     assert.deepEqual((await recorder.scan(chatId, first.offset)).rows.map(row => row.messageId), ['new']);
     await Promise.all([sync(project, options('原名')), sync(project, options('原名'))]);
+    await recorder.add(chatId, { kind: 'user', messageId: 'later', text: '再补一条' });
+    await sync(project, options('原名'));
+    const incremental = await readFile(path.join(root, 'workspace/p1/context/discussion.md'), 'utf8');
+    assert.equal(incremental.split('recorder-offset:').length - 1, 1);
+    assert.equal(incremental.split('新增讨论').length - 1, 1);
+    assert.equal(incremental.split('再补一条').length - 1, 1);
     sync = createDiscussionSync({ root, recorder });
     await sync(project, options('原名'));
     await sync(project, options('新名'));
     const content = await readFile(path.join(root, 'workspace/p1/context/discussion.md'), 'utf8');
     assert.match(content, /^# 新名/);
     assert.equal(content.split('新增讨论').length - 1, 1);
+    assert.equal(content.split('recorder-offset:').length - 1, 1);
     assert.equal(content.split('发言 0\n').length - 1, 1);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

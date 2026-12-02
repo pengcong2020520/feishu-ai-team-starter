@@ -22,7 +22,6 @@ async function savedOffset(file) {
 }
 
 export function createDiscussionSync({ root, recorder }) {
-  const offsets = new Map();
   const queues = new Map();
   const update = async (project, { header, visible }) => {
     if (!/^[a-zA-Z0-9-]{1,80}$/.test(project.id)) throw Error('项目编号无效');
@@ -38,7 +37,7 @@ export function createDiscussionSync({ root, recorder }) {
     const existing = await lstat(file).catch(error => error.code === 'ENOENT' ? null : Promise.reject(error));
     if (existing && (!existing.isFile() || existing.isSymbolicLink()))
       throw Error('项目讨论文件必须是普通文件');
-    const saved = offsets.has(project.id) ? offsets.get(project.id) : await savedOffset(file);
+    const saved = await savedOffset(file);
     const headerHash = digest(header);
     const rebuild = !saved || saved.headerHash !== headerHash;
     const previous = rebuild ? 0 : saved.offset;
@@ -58,11 +57,25 @@ export function createDiscussionSync({ root, recorder }) {
         await rename(temp, file);
       } finally { await rm(temp, { force: true }); }
     } else {
-      const handle = await open(file, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW);
-      try { await handle.writeFile(lines + marker(change.offset, headerHash)); }
+      // Replace the previous cursor in place. Appending a new cursor after it
+      // would leak one internal marker into the discussion on every update.
+      const handle = await open(file, constants.O_RDWR | constants.O_NOFOLLOW);
+      try {
+        const oldMarker = Buffer.from(marker(previous, headerHash));
+        const start = (await handle.stat()).size - oldMarker.length;
+        const tail = Buffer.alloc(oldMarker.length);
+        if (start < 0 || (await handle.read(tail, 0, tail.length, start)).bytesRead !== tail.length ||
+          !tail.equals(oldMarker)) throw Error('项目讨论游标已变化，请重试同步');
+        await handle.truncate(start);
+        const bytes = Buffer.from(lines + marker(change.offset, headerHash));
+        for (let written = 0; written < bytes.length;) {
+          const result = await handle.write(bytes, written, bytes.length - written, start + written);
+          if (!result.bytesWritten) throw Error('项目讨论写入中断');
+          written += result.bytesWritten;
+        }
+      }
       finally { await handle.close(); }
     }
-    offsets.set(project.id, { offset: change.offset, headerHash });
   };
   return (project, options) => {
     const task = (queues.get(project.id) || Promise.resolve()).catch(() => {})
