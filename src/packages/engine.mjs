@@ -15,7 +15,8 @@ import {
   projectCardTitle,
   linkLabel,
 } from "../project-labels.mjs";
-import { readFile, writeFile } from "node:fs/promises";
+import { open, readFile, writeFile } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
 import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import {
@@ -23,6 +24,7 @@ import {
   lockedPackage,
   packageView,
   roleSource,
+  safeFile,
 } from "./store.mjs";
 import {
   initializeWorkspace,
@@ -1906,9 +1908,16 @@ export function createPackageEngine({
           const finalEvidence = (await Promise.all(finalArtifactIds(pack).slice(0, 3).map(async (id) => {
             const artifact = pack.manifest.artifacts.find((a) => a.id === id);
             try {
-              const file = await readArtifact(pack, dir(p), id);
-              const title = /^#\s+(.+)$/m.exec(file.text)?.[1]?.trim().slice(0, 160);
-              return `${artifact.name}：${title || artifact.name}\n正文开头：${file.text.slice(0, 900)}`;
+              const target = await safeFile(dir(p), artifact.path);
+              const handle = await open(target, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+              let excerpt;
+              try {
+                const buffer = Buffer.alloc(4096);
+                const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+                excerpt = buffer.toString("utf8", 0, bytesRead).slice(0, 900);
+              } finally { await handle.close(); }
+              const title = /^#\s+(.+)$/m.exec(excerpt)?.[1]?.trim().slice(0, 160);
+              return `${artifact.name}：${title || artifact.name}\n正文开头：${excerpt}`;
             } catch (error) {
               if (error.code === "ENOENT") return null;
               throw error;
