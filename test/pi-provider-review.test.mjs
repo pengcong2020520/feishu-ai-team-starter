@@ -16,6 +16,12 @@ test('Pi model supports explicit OpenAI-compatible protocol without SDK configur
     assert.equal(model.baseUrl, common.MODEL_PI_BASE_URL);
   }
   assert.throws(() => piRouteModel({ ...common, MODEL_PI_API: 'wrong' }), /MODEL_PI_API/);
+  const { model: qwen } = piRouteModel({ ...common, MODEL_PI_API: 'openai-completions', MODEL_PI_REASONING_EFFORT: 'none' });
+  assert.equal(qwen.reasoning, true);
+  assert.equal(qwen.thinkingLevelMap.off, 'none');
+  assert.equal(qwen.compat.supportsReasoningEffort, true);
+  assert.throws(() => piRouteModel({ ...common, MODEL_PI_API: 'anthropic-messages', MODEL_PI_REASONING_EFFORT: 'none' }), /MODEL_PI_REASONING_EFFORT/);
+  assert.throws(() => piRouteModel({ ...common, MODEL_PI_API: 'openai-completions', MODEL_PI_REASONING_EFFORT: 'high' }), /MODEL_PI_REASONING_EFFORT/);
 });
 
 test('a different Pi gateway cannot inherit the main gateway key or stored credentials', async () => {

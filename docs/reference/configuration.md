@@ -28,6 +28,7 @@
 | `MODEL_PI_API` | `anthropic-messages` | 否 | 也支持 `openai-completions`、`openai-responses` |
 | `MODEL_PI_BASE_URL` | `MODEL_BASE_URL` | 否 | Pi 独立网关地址 |
 | `MODEL_PI_API_KEY` | 同地址时 `MODEL_API_KEY` | 地址不同时必填 | 独立网关凭据；主密钥不回退到不同地址 |
+| `MODEL_PI_REASONING_EFFORT` | 未设置 | 否 | `openai-completions` 接 Ollama Qwen 时设为 `none`，关闭默认推理以缩短普通问答；其他值暂不支持 |
 | `PI_ROUTE_RUNTIME` | `pi` | 否 | 设 `sdk` 将协调路由切回 SDK |
 | `PI_CHAT_RUNTIME` | `pi` | 否 | 设 `sdk` 将普通项目问答切回 SDK |
 | `PI_REVIEW_RUNTIME` | `pi` | 否 | 设 `sdk` 将独立审核切回 SDK |
