@@ -17,7 +17,8 @@ const prefix = key => `FEISHU_${key.replaceAll('-','_').toUpperCase()}_`;
 test('扫码重复点击只注册一轮，部分成功重试复用，凭据与绑定串行保存，确认身份来自扫码',()=>fixture(async root=>{
  const lock=await installPackage('examples/team-package',root),pack=(await listPackages(root))[0],projects=createProjectManager({root});
  let calls=0,release;const connections=[];
- const service=createPackageConnections({root,projects,feishu:{connectCredentials:async c=>connections.push(Object.keys(c))},dependencies:async()=>({}),register:async({roles,save})=>{
+ const connected=new Set();
+ const service=createPackageConnections({root,projects,feishu:{connectCredentials:async c=>{connections.push(Object.keys(c));Object.keys(c).forEach(key=>connected.add(key));},connectedRoles:()=>[...connected]},dependencies:async()=>({}),register:async({roles,save})=>{
   for(const role of roles)assert.ok(pack.roles.some(r=>r.id===role.id),'扫码保留角色标识，头像不使用机器人凭据 key');
   calls++;if(calls===1)await new Promise(r=>{release=r;});
   await Promise.all(roles.map(async(role,i)=>{if(calls===1&&i===1)return;await save(role,{appId:'cli_'+role.key,appSecret:'test-secret',openId:'ou_'+role.key});}));
@@ -27,12 +28,24 @@ test('扫码重复点击只注册一轮，部分成功重试复用，凭据与�
  await assert.rejects(service.start('another-team'),/另一支/);release();assert.equal((await service.wait()).state,'error');
  const first=await readBindings(root,lock.id);assert.equal(Object.keys(first.roles).length,1);
  await service.start(lock.id);assert.equal((await service.wait()).state,'ready');assert.equal(calls,2);assert.equal(connections[0].length,pack.roles.length);
+ assert.equal(connected.size,pack.roles.length,'扫码后在同一服务进程建立连接');
  const bindings=await readBindings(root,lock.id);assert.equal(Object.keys(bindings.roles).length,pack.roles.length);assert.ok(bindings.localOwnerId);
  const identity=await projects.localIdentity(lock.id);assert.equal(identity.localPersonId,bindings.localOwnerId);
  const person=(await projects.directory.get()).people.find(p=>p.id===identity.localPersonId);
  assert.equal(person.identity.openIds[bindings.roles[pack.coordinator]],'ou_'+bindings.roles[pack.coordinator]);
  await service.start(lock.id);await service.wait();assert.equal(calls,2);assert.equal(await service.page(lock.id,'../.env'),null);
  assert.doesNotMatch((await service.page(lock.id,'index.html')).body,/test-secret/);
+}));
+
+test('扫码完成但连接未建立时不误报就绪；再次连接沿用原机器人',()=>fixture(async root=>{
+ const lock=await installPackage('examples/team-package',root),pack=(await listPackages(root))[0];
+ let ready=false,registrations=0,attempts=0;
+ const service=createPackageConnections({root,projects:createProjectManager({root}),feishu:{connectCredentials:async()=>{attempts++;},connectedRoles:()=>ready?pack.roles.map(r=>botKey(lock.id,r.id)):[]},sleep:async()=>{},dependencies:async()=>({}),register:async({roles,save})=>{
+  registrations++;for(const role of roles)await save(role,{appId:'cli_'+role.key,appSecret:'test-secret',openId:'ou_'+role.key});return roles.map(role=>({role,ok:true}));
+ }});
+ await service.start(lock.id);assert.equal((await service.wait()).state,'error');assert.match(service.status().error,/尚未全部连接/);
+ assert.equal(attempts,3,'短暂等待后自动重试连接');
+ ready=true;await service.start(lock.id);assert.equal((await service.wait()).state,'ready');assert.equal(registrations,1);assert.equal(attempts,4);
 }));
 
 test('已保存凭据但绑定中断时补绑定，不新建机器人；已有绑定缺密钥不擅自替换',()=>fixture(async root=>{

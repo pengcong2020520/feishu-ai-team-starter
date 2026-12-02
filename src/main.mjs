@@ -37,7 +37,7 @@ const preview = await startPreview({ flow, feishu, recorder, host: process.env.P
 try {
   await feishu.start();
   flow.packages.startDocumentPolling();
-  console.log(`${Object.keys(allCredentials).length} 个机器人已连上飞书`);
+  console.log(`启动时已有 ${feishu.connectedRoles().length} 个机器人连接飞书；后续扫码的角色会加入当前服务`);
   console.log(`当前版本：${teamModeNames[mode]}`);
   console.log(`预览地址：${previewBase}；走查与工作台地址：${workbenchBase}`);
   if (readDeployment(process.cwd())?.recovery === 'resume-interrupted') {

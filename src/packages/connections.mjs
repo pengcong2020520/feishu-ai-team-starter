@@ -11,7 +11,7 @@ export const botKey = (id, role) => `${id.slice(0, 20)}-${role.slice(0, 32)}-${d
 const active = s => ['preparing', 'scanning', 'connecting'].includes(s?.state);
 
 // 只复用 setup 的正式扫码协议；进程内串行保存，避免多个扫码回调覆盖 .env / 绑定。
-export function createPackageConnections({ root, feishu, projects, register = registerMissing, dependencies = async () => {
+export function createPackageConnections({ root, feishu, projects, register = registerMissing, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), dependencies = async () => {
   const lark = await import('@larksuiteoapi/node-sdk'), { default: qrcode } = await import('qrcode');
   installRetry(lark.defaultHttpInstance); return { lark, qrcode };
 } }) {
@@ -66,7 +66,21 @@ export function createPackageConnections({ root, feishu, projects, register = re
           await api.owner(pack, current, fresh);
           for (const role of pack.roles) { const key = current.roles[role.id], prefix = prefixFor(key); credentials[key] = { appId: fresh[prefix + 'APP_ID'], appSecret: fresh[prefix + 'APP_SECRET'] }; }
           if (!feishu?.connectCredentials) throw Error('当前服务不支持连接机器人，请启动正式团队服务');
-          await feishu.connectCredentials(credentials);
+          let connectionError;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              await feishu.connectCredentials(credentials);
+              const connected = feishu.connectedRoles?.();
+              if (connected && Object.keys(credentials).some(key => !connected.includes(key)))
+                throw Error('机器人已创建，但尚未全部连接当前服务；请在工作台重试连接，无需重启服务或重新扫码');
+              connectionError = null;
+              break;
+            } catch (error) {
+              connectionError = error;
+              if (attempt < 2) await sleep(1500);
+            }
+          }
+          if (connectionError) throw connectionError;
           job.state = 'ready'; job.finishedAt = new Date().toISOString();
         })().catch(error => { job.state = 'error'; job.error = error.message; });
         return api.status();
