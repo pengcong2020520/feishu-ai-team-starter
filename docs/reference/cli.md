@@ -33,6 +33,7 @@
 | `install newtype` | 下载并适配固定 Newtype 提交，包 ID 为 `newtype-editorial` |
 | `list` | 列出本机安装的团队版本 |
 | `bots <包ID>` | 需要时启动服务并打开角色扫码页 |
+| `doctor <包ID>` | 检查已安装应用团队的 Docker 服务与固定运行镜像；只读，不拉取镜像 |
 | `bind <包ID> <角色ID> <已有机器人键>` | 绑定本机已有凭据 |
 | `validate <目录>` | 检查协议、文件与声明，不运行模型 |
 | `export <目录> <输出.team.json>` | 导出声明文件与清单 |
