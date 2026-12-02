@@ -17,7 +17,7 @@
 | `PUBLIC_WORKBENCH_BASE` | 按本机端口生成 | 否 | 卡片和网页中的工作台链接前缀 |
 | `PUBLIC_PREVIEW_BASE` | 按本机端口生成 | 否 | 页面预览链接前缀 |
 | `CHROME_PATH` | 平台探测 | 否 | 本机 Chrome/Chromium 路径，用于截图和结构化配图 |
-| `TEAM_REVIEW_MODE` | 新安装 `human` | 否 | `human` 人工确认或 `auto` 独立审核；创建项目时锁定 |
+| `TEAM_REVIEW_MODE` | 新安装 `human` | 否 | `human` 人工确认、`auto` 独立审核或 `workflow` 仅原工作流关口；创建项目时锁定 |
 
 ## Pi 轻量执行
 

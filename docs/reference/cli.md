@@ -14,7 +14,7 @@
 | `node setup.mjs model --base-url <地址> --model <模型> --key-file <文件>` | 写入并检查模型；读取后删除密钥文件，可只更新部分字段 |
 | `node setup.mjs --use-anthropic-env` | 导入终端已有 Anthropic 变量 |
 | `node setup.mjs scan` | 继续扫码；团队包模式补管理员，团队角色另用 bots |
-| `node setup.mjs review human` / `auto` | 设置新项目默认审核方式 |
+| `node setup.mjs review human` / `auto` / `workflow` | 设置新项目默认审核方式；`workflow` 只保留团队包原有关口 |
 | `node setup.mjs status` | 查看搭建进度；仍会初始化配置，已选部署时可能触发依赖准备 |
 | `node setup.mjs resume <编号>` | 恢复正在等待重试的项目，要求服务已运行 |
 | `node setup.mjs service status` | 显示系统服务信息 |

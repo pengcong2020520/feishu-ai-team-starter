@@ -1256,7 +1256,7 @@ export function createPackageEngine({
           readEnv(path.join(root, ".env")).TEAM_REVIEW_MODE ||
           "workflow";
         if (!["human", "auto", "workflow"].includes(reviewMode))
-          throw Error("审核模式必须为 human 或 auto");
+          throw Error("审核模式必须为 human、auto 或 workflow");
         if (
           channel === "feishu" &&
           (!projects || pack.manifest.roles.some((r) => !botBindings[r.id]))

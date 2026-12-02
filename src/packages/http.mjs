@@ -66,7 +66,7 @@ export async function packageHttp({ req, res, url, root, flow, feishu, recorder,
     const identity = admin ? { role: 'admin', openId: process.env.FEISHU_ADMIN_OPEN_ID } : await manager?.localIdentity(target?.package.id || data.package?.id);
     const event = { identity, source: admin ? 'admin' : 'local', actor: admin ? 'AI 管理员助手（代你）' : '本机操作者' };
     if (url.pathname === '/api/packages/projects') {
-      if (data.reviewMode !== undefined && !['human', 'auto'].includes(data.reviewMode)) throw Error('请选择人工确认或自动审核');
+      if (data.reviewMode !== undefined && !['human', 'auto', 'workflow'].includes(data.reviewMode)) throw Error('请选择人工确认、自动审核或工作流关口确认');
       const options = { name: data.name, channel: data.channel || 'feishu', reviewMode: data.reviewMode };
       if (options.channel === 'feishu') {
         const pack = await lockedPackage(root, data.package), bindings = await readBindings(root, pack.manifest.id);
