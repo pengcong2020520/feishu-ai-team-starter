@@ -82,3 +82,5 @@ PDF 文字提取通过宿主 `pdftotext`（Poppler），不使用环境开关。
 团队包凭据由 `bots` 按包和角色生成并绑定，不手工猜变量名。`ADMIN_WORKBENCH_TOKEN` 是进程生成的内部代操作凭据，不是工作台登录密码。`MODEL_VISION_INPUT` 是视觉适配器内部标记，无需配置。`APP_DB_PATH`、`MIGRATION_PATH` 是应用容器运行变量，不是团队服务安装项。
 
 已有 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL` 的终端可执行 `node setup.mjs --use-anthropic-env` 导入；以最终写入 `.env` 的值为准。
+
+完整应用的业务变量由每个项目的工作台“应用配置”单独管理，不写入团队服务根目录的 `.env`。`APP_DB_PATH`、`MIGRATION_PATH`、`PORT`、`NODE_ENV` 由平台保留。配置文件位于本机 `data/app-env/<项目ID>.env`，权限为 0600；工作台只显示变量名。

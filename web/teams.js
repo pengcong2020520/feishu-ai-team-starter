@@ -1567,6 +1567,37 @@ function artifactTimeline(p) {
       app.append(externalLink("打开应用 ↗", p.application.url));
     sidebar.append(app);
   }
+  if (p.definition?.application) {
+    const config = el('details', null, 'artifact-item');
+    config.append(el('summary', '应用配置'));
+    const names = el('small', '展开后读取配置项名称，密钥值不会显示。');
+    const key = el('input'), value = el('input');
+    key.placeholder = '变量名，如 APPROVER_SECRET';
+    key.setAttribute('aria-label', '应用变量名');
+    value.placeholder = '变量值';
+    value.type = 'password';
+    value.setAttribute('aria-label', '应用变量值');
+    const update = async next => {
+      try {
+        const result = await post('/api/packages/app-config', { chatId: p.chatId, key: key.value.trim(), value: next });
+        value.value = '';
+        names.textContent = result.keys.length ? '已配置：' + result.keys.join('、') : '尚未配置应用变量';
+        notice(result.error ? '配置未应用：' + result.error : result.applied ? '配置已应用，服务已通过健康检查' : '配置已保存，发布时生效');
+        if (result.applied) await refresh();
+      } catch (error) { value.value = ''; notice(error.message); }
+    };
+    const actions = el('div', null, 'actions');
+    actions.append(button('保存并应用', () => update(value.value), 'primary'), button('移除变量', () => update(null)));
+    config.append(names, key, value, actions);
+    config.ontoggle = async () => {
+      if (!config.open) return;
+      try {
+        const result = await get('/api/packages/app-config?projectId=' + encodeURIComponent(p.id));
+        names.textContent = result.keys.length ? '已配置：' + result.keys.join('、') : '尚未配置应用变量';
+      } catch (error) { names.textContent = error.message; }
+    };
+    sidebar.append(config);
+  }
   const artifacts = [...p.artifacts].sort((a, b) =>
     String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")),
   );

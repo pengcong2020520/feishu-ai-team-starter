@@ -139,6 +139,7 @@ export function packageView(p) {
   return { id, version, hash: p.hash, name, description, coordinator: p.workflow.coordinator,
     roles: roles.map(({ id, name, description, color, skills, read, write }) => ({ id, name, description, color, skills, read, write })),
     skills: skills.map(({ id, name, description }) => ({ id, name, description })), artifacts, examples, license, workflow: p.workflow,
+    application: p.manifest.application ? { runtime: p.manifest.application.runtime, healthPath: p.manifest.application.healthPath } : null,
     knowledge: p.manifest.knowledge || { format: 'wiki/1', pages: [] } };
 }
 export function roleSource(p, role) {

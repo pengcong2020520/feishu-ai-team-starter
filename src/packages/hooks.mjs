@@ -20,10 +20,10 @@ export async function runPlatformHook({ project, node, pack, directory, save, ru
       .filter(receipt => receipt.hook === 'app-verification' && receipt.status === 'pass')
       .at(-1);
     if (!verification) throw Error('缺少平台实际测试通过记录，不能发布');
-    options = { verification };
+    options = { verification, retestSupported: Boolean(node.route?.cases.retest) };
   }
   const receipt = await run(pack, directory, options);
-  if (!receipt || !['pass', 'revise'].includes(receipt.status) || receipt.source !== 'platform-docker') {
+  if (!receipt || !['pass', 'revise', ...(node.validator === 'app-deployment' ? ['retest'] : [])].includes(receipt.status) || receipt.source !== 'platform-docker') {
     throw Error('平台 Hook 没有返回有效回执');
   }
   project.hooks[key] = { ...receipt, hook: node.validator };

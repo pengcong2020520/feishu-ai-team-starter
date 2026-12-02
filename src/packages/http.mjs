@@ -1,6 +1,9 @@
 import { listPackages, latestPackages, lockedPackage, roleSource } from './store.mjs';
 import { readBindings } from './bindings.mjs';
 import { saveRolePrompt } from './prompt-editor.mjs';
+import { applicationConfig, changeApplicationConfig } from './app-config.mjs';
+import { reconfigureApplication } from './app-runner.mjs';
+import path from 'node:path';
 
 // 与原工作台相同的本机身份和同源写入边界；绝不接受请求体提供的身份。
 export async function packageHttp({ req, res, url, root, flow, feishu, recorder, send }) {
@@ -35,6 +38,13 @@ export async function packageHttp({ req, res, url, root, flow, feishu, recorder,
       if (url.pathname === '/api/packages/artifact') { reply(200, await engine.artifact(url.searchParams.get('projectId'), url.searchParams.get('artifactId'))); return true; }
       if (url.pathname === '/api/packages/archive') { reply(200, await engine.archive(url.searchParams.get('projectId'))); return true; }
       if (url.pathname === '/api/packages/evidence') { reply(200, await engine.evidence(url.searchParams.get('projectId'))); return true; }
+      if (url.pathname === '/api/packages/app-config') {
+        const project = await engine.get(url.searchParams.get('projectId'));
+        if (!project?.package) throw Error('项目不存在');
+        const pack = await lockedPackage(root, project.package);
+        if (!pack.manifest.application) throw Error('当前团队不交付应用');
+        reply(200, await applicationConfig(root, project.id)); return true;
+      }
       reply(404, { error: '未找到' }); return true;
     }
     if (req.method !== 'POST') { reply(405, { error: '方法不支持' }); return true; }
@@ -65,6 +75,15 @@ export async function packageHttp({ req, res, url, root, flow, feishu, recorder,
       reply(200, await engine.create({ package: data.package, text: data.text, requestId: data.requestId, options, ...event })); return true;
     }
     if (typeof data.chatId !== 'string' || !await engine.get(data.chatId)) throw Error('项目不存在');
+    if (url.pathname === '/api/packages/app-config') {
+      const project = await engine.get(data.chatId), pack = await lockedPackage(root, project.package);
+      if (!pack.manifest.application) throw Error('当前团队不交付应用');
+      if (project.busy) throw Error('项目正在执行，待当前步骤结束后再修改应用配置');
+      const config = await changeApplicationConfig(root, project.id, data.key, data.value);
+      const applied = await reconfigureApplication(pack, path.join(root, 'workspace', project.id))
+        .catch(error => ({ applied: false, error: error.message }));
+      reply(200, { ...config, ...applied }); return true;
+    }
     if (url.pathname === '/api/packages/archive') { reply(200, await engine.refreshArchive({ chatId: data.chatId, ...event })); return true; }
     if (url.pathname === '/api/packages/name') { reply(200, await engine.renameProject({ chatId: data.chatId, name: data.name, ...event })); return true; }
     if (url.pathname === '/api/packages/documents') { reply(200, await engine.syncDocuments({ chatId: data.chatId, ...event })); return true; }
