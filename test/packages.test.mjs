@@ -122,11 +122,13 @@ test('同群出现新项目讨论后，旧项目问答仍收到原始目标和�
   await press(engine, p, 'confirm'); p = await engine.waitForIdle(p.id);
   await press(engine, p, 'confirm'); p = await engine.waitForIdle(p.id);
   assert.equal(p.stage, 'done');
+  await writeFile(path.join(root, 'workspace', p.id, 'review/brief.md'), '# 简报\n仅使用青禾演示材料，没有外部来源或页码。');
   await recorder.add(p.chatId, { kind: 'user', text: '另起一个中国神华研究项目' });
   await engine.message({ chatId: p.chatId, role: 'writer', text: '当前这个项目最终交付了什么？' });
   await engine.waitForIdle(p.id);
   assert.match(prompt, /当前项目的原始目标：青禾软件演示简报/);
-  assert.match(prompt, /当前项目已落地的最终产物标题：AI 校对员交付：简报/);
+  assert.match(prompt, /当前项目已落地的最终产物证据[\s\S]*AI 校对员交付：简报/);
+  assert.match(prompt, /仅使用青禾演示材料，没有外部来源或页码/);
   assert.match(prompt, /另起一个中国神华研究项目/);
   assert.match(prompt, /群内后来提起的其他新项目不属于本项目/);
 }));
