@@ -3,7 +3,7 @@
   "runtime": "feishu-team/1",
   "id": "investment-lab",
   "name": "观澜 · TradingAgents 投研团队",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "五角色十六技能，免费公开检索、PDF 阅读和本地可复核计算；实时行情数据库仍按需接入。",
   "author": "TauricResearch; Feishu AI Team contributors",
   "license": "Apache-2.0",
@@ -258,7 +258,7 @@
   "skills": [
     {
       "id": "full-analysis",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "path": "skills/full-analysis/SKILL.md",
       "description": "综合研究",
       "inputs": [
@@ -280,7 +280,7 @@
     },
     {
       "id": "scenario-analysis",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "path": "skills/scenario-analysis/SKILL.md",
       "description": "情景分析",
       "inputs": [
@@ -301,7 +301,7 @@
     },
     {
       "id": "company-snapshot",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "path": "skills/company-snapshot/SKILL.md",
       "description": "公司速览",
       "inputs": [
@@ -322,7 +322,7 @@
     },
     {
       "id": "filing-review",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "path": "skills/filing-review/SKILL.md",
       "description": "公告与财报阅读",
       "inputs": [
@@ -343,7 +343,7 @@
     },
     {
       "id": "earnings-preview",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "path": "skills/earnings-preview/SKILL.md",
       "description": "业绩预览",
       "inputs": [
@@ -364,7 +364,7 @@
     },
     {
       "id": "earnings-review",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "path": "skills/earnings-review/SKILL.md",
       "description": "业绩复盘",
       "inputs": [
@@ -385,7 +385,7 @@
     },
     {
       "id": "dcf-valuation",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "path": "skills/dcf-valuation/SKILL.md",
       "description": "现金流估值",
       "inputs": [
@@ -406,7 +406,7 @@
     },
     {
       "id": "relative-valuation",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "path": "skills/relative-valuation/SKILL.md",
       "description": "相对估值",
       "inputs": [
@@ -427,7 +427,7 @@
     },
     {
       "id": "macro-outlook",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "path": "skills/macro-outlook/SKILL.md",
       "description": "宏观展望",
       "inputs": [
@@ -448,7 +448,7 @@
     },
     {
       "id": "market-brief",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "path": "skills/market-brief/SKILL.md",
       "description": "市场简报",
       "inputs": [
@@ -469,7 +469,7 @@
     },
     {
       "id": "sector-review",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "path": "skills/sector-review/SKILL.md",
       "description": "行业研究",
       "inputs": [
@@ -490,7 +490,7 @@
     },
     {
       "id": "performance-comparison",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "path": "skills/performance-comparison/SKILL.md",
       "description": "表现比较",
       "inputs": [
@@ -511,7 +511,7 @@
     },
     {
       "id": "technical-analysis",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "path": "skills/technical-analysis/SKILL.md",
       "description": "技术分析",
       "inputs": [
@@ -532,7 +532,7 @@
     },
     {
       "id": "risk-assessment",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "path": "skills/risk-assessment/SKILL.md",
       "description": "风险评估",
       "inputs": [
@@ -553,7 +553,7 @@
     },
     {
       "id": "portfolio-review",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "path": "skills/portfolio-review/SKILL.md",
       "description": "组合审查",
       "inputs": [
@@ -574,7 +574,7 @@
     },
     {
       "id": "thesis-review",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "path": "skills/thesis-review/SKILL.md",
       "description": "反方审查",
       "inputs": [
