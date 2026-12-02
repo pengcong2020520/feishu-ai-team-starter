@@ -15,8 +15,15 @@
 | 图片或 PDF 未读 | 图片需 `MODEL_VISION_NAME` 支持视觉；文字 PDF 需 `pdftotext`；扫描 PDF 尚需外部 OCR | 讨论中出现提取内容 |
 | 项目停下 | 查看卡片原因，修复依赖、模型或内容问题，再点重试；`node setup.mjs resume <编号>` 可恢复等待重试的项目 | 从失败步骤接续 |
 | 应用测试失败 | 检查 Docker 是否运行及迁移、测试日志，按反馈修复源码后重试 | 平台生成测试回执 |
+| 筑域镜像下载超时 | 运行 `node scripts/team-pack.mjs doctor app-studio`，确认 Docker 服务与固定镜像；按下方方法配置镜像源后重试 | 预检显示 `imageReady: true` |
 | 文档出现新版 | 正文或配图变化会发布独立版本；从当前卡片打开最新链接 | 旧版编辑与评论保留 |
 | 没有项目或知识 | 新安装不含截图中的私人数据；先创建项目或私聊管理员保存知识 | 对应项目或知识页可查 |
+
+## 国内网络下载
+
+- **Node.js 24**：通过能访问的可信软件源安装，再运行 `node --version`。项目不绑定某个第三方 Node 下载镜像；安装包来源与校验方法见 [Node.js 官方下载页](https://nodejs.org/en/download)。
+- **npm 依赖**：如果 `data/install.log` 显示 registry 超时，在自己的 npm 配置中设置可用的可信 registry，再运行 `node setup.mjs`。用 `npm config get registry` 核对当前地址；配置字段见 [npm 官方说明](https://docs.npmjs.com/cli/using-npm/config/#registry)。
+- **Docker 镜像**：先运行 `docker version`。Docker Hub 不通时，按 [Docker 官方镜像缓存配置](https://docs.docker.com/docker-hub/image-library/mirror/#configure-the-docker-daemon)给 Docker daemon 设置可用的 `registry-mirrors`；本项目仍按固定摘要拉取 Node 镜像。设置后重启 Docker，运行 `docker pull node@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54`，再用 `node scripts/team-pack.mjs doctor app-studio` 核对。
 
 ## 提交问题
 

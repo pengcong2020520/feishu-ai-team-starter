@@ -64,6 +64,7 @@ node scripts/team-pack.mjs bots web-studio
 | 文枢：内容生产，8 角色 | `node scripts/team-pack.mjs install newtype` | `node scripts/team-pack.mjs bots newtype-editorial` |
 
 文枢会联网下载固定上游版本并保留 SUL 来源声明。PDF 阅读需安装 Poppler；完整应用需可用 Docker。只安装所需团队即可；`init` 是三包批量安装命令，不包含筑域。
+安装筑域时会立即检查 Docker 和固定运行镜像；镜像未在本机时，首次应用测试会下载。可运行 `node scripts/team-pack.mjs doctor app-studio` 重新检查。下载受阻见[故障排查](../reference/troubleshooting.md#国内网络下载)。
 
 ## 5. 确认连接与权限
 

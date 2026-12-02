@@ -46,6 +46,17 @@ export async function docker(args, timeoutMs = 120_000) {
     child.on('close', code => { clearTimeout(timer); resolve({ ok: code === 0 && !timedOut, code, timedOut, output }); });
   });
 }
+export async function applicationPreflight(pack, { run = docker } = {}) {
+  if (!pack.manifest.application) return { required: false };
+  try {
+    const server = await run(['version', '--format', '{{.Server.Version}}'], 5_000);
+    if (!server.ok) return { required: true, dockerReady: false, imageReady: false };
+    const localImage = await run(['image', 'inspect', image], 5_000);
+    return { required: true, dockerReady: true, imageReady: localImage.ok, image };
+  } catch {
+    return { required: true, dockerReady: false, imageReady: false };
+  }
+}
 let imageReady;
 async function ensureImage() {
   imageReady ||= (async () => {
