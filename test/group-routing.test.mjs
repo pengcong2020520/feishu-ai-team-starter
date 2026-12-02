@@ -12,6 +12,17 @@ test('未点名问题由协调者路由，携带本群引用，不能让聊天�
 test('明确点名优先，多人点名逐个答；关闭后静默，重新点名才恢复；机器人忽略',()=>fixture(async root=>{const {engine,p,event,calls}=await setup(root);await engine.groupMessage(event('讨论','multi',{role:'writer',mentionCount:2}));await engine.groupMessage(event('讨论','multi',{role:'reviewer',mentionCount:2}));await engine.waitForIdle(p.id);assert.equal(calls.filter(a=>a.mode==='chat').length,2);await engine.groupMessage(event('不用回复了','close'));await engine.groupMessage(event('新问题','muted'));await engine.groupMessage(event('新问题','bot',{senderType:'app'}));await engine.waitForIdle(p.id);assert.equal(calls.filter(a=>a.mode==='chat').length,2);await engine.groupMessage(event('新问题','reopen',{role:'reviewer',mentionCount:1}));await engine.waitForIdle(p.id);assert.equal(calls.filter(a=>a.mode==='chat').length,3);}));
 test('引用只能在给定本群记录中查找；缺少引用不猜测',()=>{assert.equal(replyReference([],{replyToMessageId:'other-chat'},[{id:'chief'}]),null);});
 
+test('早于近期窗口的本项目发言通过事件进入路由和回复上下文',()=>fixture(async root=>{
+ const {engine,p,event,calls,recorder}=await setup(root);
+ await recorder.add(p.chatId,{kind:'user',messageId:'old',actor:'负责人',text:'蓝色海豚是本项目代号'});
+ await engine.ingestDiscussion({chatId:p.chatId,messageId:'old',source:'feishu',actor:'负责人',text:'蓝色海豚是本项目代号'});
+ for(let i=0;i<9;i++)await recorder.add(p.chatId,{kind:'user',messageId:`f${i}`,actor:'成员',text:`第 ${i} 条无关讨论`});
+ await engine.groupMessage(event('蓝色海豚的代号是什么','new'));
+ await engine.waitForIdle(p.id);
+ assert.match(calls.find(a=>a.mode==='route').prompt,/蓝色海豚是本项目代号/);
+ assert.match(calls.find(a=>a.mode==='chat').prompt,/蓝色海豚是本项目代号/);
+}));
+
 const settle=async fn=>{for(let i=0;i<200;i++){const r=await fn();if(r)return r;await new Promise(r=>setTimeout(r,5));}throw Error('等待条件超时');};
 const apply=(engine,p,who='alice')=>engine.action({chatId:p.chatId,identity:{unionId:who},source:'feishu',actor:who,value:{action:'package_context_apply',projectId:p.id,stage:p.stage,cardId:p.contextProposal.cardId}});
 test('修改建议单独确认；非负责人不能执行；确认后通过原打回流程且旧补充卡失效',()=>fixture(async root=>{

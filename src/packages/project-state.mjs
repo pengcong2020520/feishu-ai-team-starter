@@ -75,6 +75,12 @@ export function createProjectState(root) {
         source, ref, data FROM project_events WHERE project_id = ? AND seq > ? ORDER BY seq LIMIT ?`)
         .all(projectId, after, limit).map(row => ({ ...row, data: JSON.parse(row.data) }));
     },
+    recentEvents(projectId, limit = 200) {
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw Error('事件数量无效');
+      return open().prepare(`SELECT seq, project_id AS projectId, type, at, actor, authority,
+        source, ref, data FROM project_events WHERE project_id = ? ORDER BY seq DESC LIMIT ?`)
+        .all(projectId, limit).reverse().map(row => ({ ...row, data: JSON.parse(row.data) }));
+    },
     close() { db?.close(); db = null; },
   };
 }
