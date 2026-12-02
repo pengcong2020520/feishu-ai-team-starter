@@ -48,6 +48,7 @@ import { createDocumentSync } from "./documents.mjs";
 import { applicationView } from "./app-runner.mjs";
 import { runPlatformHook } from "./hooks.mjs";
 import { createProjectState } from "./project-state.mjs";
+import { transitionEvents } from "./project-events.mjs";
 
 const automaticReviewPolicy =
   "本项目创建者已选择平台自动审核模式：工作流的非问答确认关口由独立自动审核执行，审核通过后由平台写入 source=auto-review 的正式关口记录。这是已获授权的执行模式，不是跳过关口。包内一般的“等待用户/真人确认”措辞在这些关口按本模式执行；专业内容要求、问答补充、文件契约及对外发布授权不变。不能仅因缺少人工点击而拒绝合格交付，也不能假称真人已阅读。只有实际内容/依据不足才拒绝。";
@@ -122,6 +123,7 @@ export function createPackageEngine({
   const stateStore = createProjectState(root);
   let state = { projects: [], requests: {} },
     writes = Promise.resolve();
+  const persisted = new Map();
   // Ephemeral display telemetry; never persisted or used to advance the workflow.
   const liveActivities = new Map();
   const lastProgressNotice = new Map();
@@ -171,12 +173,16 @@ export function createPackageEngine({
         }
     for (const id of changed)
       stateStore.put(state.projects.find((p) => p.id === id));
+    for (const p of state.projects) persisted.set(p.id, copy(p));
   })();
   const save = (projectId, requestId) => {
     const project = copy(state.projects.find((p) => p.id === projectId));
     const request = requestId ? copy(state.requests[requestId]) : null;
     const task = writes.then(async () => {
-      stateStore.put(project, requestId, request);
+      const events = transitionEvents(persisted.get(projectId), project)
+        .map(event => ({ ...event, key: randomUUID() }));
+      stateStore.put(project, requestId, request, events);
+      persisted.set(projectId, project);
       try {
         changeFeed?.publish("project", projectId);
       } catch (error) {
@@ -2481,6 +2487,26 @@ export function createPackageEngine({
       await ready;
       const p = find(chatId);
       if (p) await sync(p);
+    },
+    async ingestDiscussion(event) {
+      await ready;
+      const p = find(event.chatId);
+      if (!p || !event.messageId || event.source !== 'feishu') return false;
+      return stateStore.appendEvent(p.id, {
+        key: `message:${event.messageId}`,
+        type: 'message.received',
+        actor: event.actor,
+        authority: event.authority,
+        source: 'feishu',
+        ref: event.messageId,
+        data: { chatId: event.chatId, preview: String(event.text || '').slice(0, 300) },
+      });
+    },
+    async events(projectId, options) {
+      await ready;
+      const p = find(projectId);
+      if (!p) throw Error('项目不存在');
+      return stateStore.events(p.id, options);
     },
     async waitForIdle(id) {
       await ready;

@@ -24,7 +24,11 @@ export function createTeam({ root = process.cwd(), env = process.env, credential
     },
     roleOrder: async chatId => { const p = await packages.get(chatId); return p ? p.roles.map(r => p.botBindings[r.id]).filter(Boolean) : Object.keys(credentials || {}); },
     observe: (identity, name) => (packageProjects || projects)?.observe(identity, name),
-    onDiscussion: async event => (await packages.get(event.chatId)) ? packages.syncContext(event.chatId) : undefined,
+    onDiscussion: async event => {
+      if (!(await packages.get(event.chatId))) return;
+      await packages.ingestDiscussion(event);
+      await packages.syncContext(event.chatId);
+    },
     onUnaddressed: async event => (await packages.get(event.chatId)) ? packages.groupMessage(event) : undefined,
     onMessage: async event => {
       const current = await packages.get(event.chatId);
