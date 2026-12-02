@@ -5,7 +5,7 @@ description: 确定服务边界、API、数据库模式和迁移
 
 # 架构设计
 
-先读 `spec/spec.md`、`design/interaction.md`、项目讨论和已确认的变更。产出 `architecture/plan.md`，让程序员可以直接实现，让测试能逐项核对。
+先读当前任务简报、`spec/spec.md` 与 `design/interaction.md`；需要核对旧要求或变更时再读项目讨论原文。产出 `architecture/plan.md`，让程序员可以直接实现，让测试能逐项核对。
 
 1. **边界与拓扑**：列出浏览器、Node HTTP 服务、SQLite、迁移器的职责和数据流；说明应用仅在本机发布、端口从环境读取，哪些状态必须持久化。
 2. **API 契约**：每个接口写方法、路径、请求/响应 JSON、状态码、校验规则和错误示例。把用户身份、重复提交、分页或容量限制写成明确行为；不需要的能力说明理由。
