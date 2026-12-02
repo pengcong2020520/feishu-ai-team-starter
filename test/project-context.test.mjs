@@ -42,3 +42,10 @@ test('确认记录保留来源，按角色选择补充，旧记录可按文件�
   assert.match(context, /写作约定 4/);
   assert.match(context, /context\/confirmed-inputs.json/);
 });
+
+test('群消息超过事件窗口后，任务进度仍从项目状态进入简报', () => {
+  const project = { history: [{ node: 'research', outputs: ['report'] }], approvals: [] };
+  const events = Array.from({ length: 200 }, (_, i) => ({ seq: i + 1,
+    type: 'message.received', ref: `m${i}`, data: { preview: '普通讨论' } }));
+  assert.match(eventContext(project, events), /research→report/);
+});
