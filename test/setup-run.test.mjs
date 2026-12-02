@@ -377,6 +377,8 @@ test('安装可选择审核模式，只更新配置，不扫码或重启已有�
   assert.equal(await runSetup({ root, argv:['review','auto'], deps, log:x=>logs.push(x) }),0);
   assert.match(readFileSync(path.join(root,'.env'),'utf8'),/TEAM_REVIEW_MODE=auto/);
   assert.equal(calls.scan.length,0);assert.equal(calls.service,0);assert.equal(calls.stop,0);
+  assert.equal(await runSetup({ root, argv:['review','workflow'], deps, log:()=>{} }),0);
+  assert.match(readFileSync(path.join(root,'.env'),'utf8'),/TEAM_REVIEW_MODE=workflow/);
   assert.equal(await runSetup({ root, argv:['review','invalid'], deps, log:()=>{} }),1);
-  assert.match(readFileSync(path.join(root,'.env'),'utf8'),/TEAM_REVIEW_MODE=auto/);
+  assert.match(readFileSync(path.join(root,'.env'),'utf8'),/TEAM_REVIEW_MODE=workflow/);
 });

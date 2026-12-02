@@ -66,7 +66,7 @@ export async function runSetup({ root, argv = [], env = process.env, readStdin =
     log(['', '== 当前进度 ==',
       `版本：${teamModeNames[resolveTeamMode({ root, env: fileEnv })]}`,
       `部署：${({ local: '本地电脑', server: '服务器' })[readDeployment(root)?.target] || '尚未选择'}；自启动：${d.managedService(root)?.scope || '未安装'}`,
-      `团队包审核：${({ human: '人工确认', auto: '独立自动审核' })[fileEnv.TEAM_REVIEW_MODE] || '尚未选择（沿用原工作流关口）'}`,
+      `团队包审核：${({ human: '人工确认', auto: '独立自动审核', workflow: '仅工作流关口确认' })[fileEnv.TEAM_REVIEW_MODE] || '尚未选择（沿用原工作流关口）'}`,
       `${mark(progress.modelOk && !missingModel(fileEnv).length)} 模型`,
       `${mark(depsOk())} 依赖`,
       packageMode ? '… 团队机器人：选包后按该团队角色连接' : `${mark(bots === team.length)} 飞书机器人 ${bots}/${team.length}`,
@@ -99,9 +99,9 @@ export async function runSetup({ root, argv = [], env = process.env, readStdin =
     }
     return finish(rest[0] === 'status' ? 0 : 1, ['查看运行状态：npm run status；卸载自启：node setup.mjs service uninstall。']);
   } else if (command === 'review') {
-    if (!['human', 'auto'].includes(rest[0])) return finish(1, ['请选择 node setup.mjs review human（人工确认）或 auto（独立自动审核）；仅影响新建团队包项目。']);
+    if (!['human', 'auto', 'workflow'].includes(rest[0])) return finish(1, ['请选择 node setup.mjs review human（人工确认）、auto（独立自动审核）或 workflow（仅原工作流关口）；仅影响新建团队包项目。']);
     updateEnv(envFile, { TEAM_REVIEW_MODE: rest[0] });
-    return finish(0, [`新团队包项目默认采用${rest[0] === 'human' ? '人工确认' : '独立自动审核'}；已有项目保持原方式。运行 node setup.mjs 继续。`]);
+    return finish(0, [`新团队包项目默认采用${({ human: '人工确认', auto: '独立自动审核', workflow: '仅原工作流关口确认' })[rest[0]]}；已有项目保持原方式。运行 node setup.mjs 继续。`]);
   } else if (command === 'mode') {
     const selected = rest[0];
     if (!Object.hasOwn(teamModeNames, selected)) return finish(1, ['请选择：node setup.mjs mode basic（启航版）、projects（领航版）或 packages（开放团队包独立版）']);
@@ -326,7 +326,7 @@ export async function runSetup({ root, argv = [], env = process.env, readStdin =
       progress.ownerSet ? null : progress.joinLink ? `   还不在群里的话，先打开这个链接进群：${progress.joinLink}` : '   还不在群里的话：在飞书里新建一个群，把 3 个机器人拉进来（群设置 → 群机器人 → 添加机器人）',
       `2. 本机工作台：${workbenchOf(readEnv(envFile))}`,
       '3. 飞书里私聊「AI 管理员助手」：发“状态”看团队现状；项目停下、团队服务出问题时它会私聊提醒',
-      !fileEnv.TEAM_REVIEW_MODE ? '首次启用团队包前，请问用户采用人工确认（推荐）还是自动审核；运行 node setup.mjs review human 或 auto。基础版原有四个关口保持人工确认。' : null,
+      !fileEnv.TEAM_REVIEW_MODE ? '首次启用团队包前，选择人工确认（推荐）、独立自动审核或仅原工作流关口；运行 node setup.mjs review human、auto 或 workflow。' : null,
       '4. 想改某个角色或技能，直接说（照 AGENTS.md「改角色和技能」改）',
       '停止服务 npm stop；查看状态 npm run status',
     ]);

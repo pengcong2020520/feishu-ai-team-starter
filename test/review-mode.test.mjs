@@ -42,6 +42,14 @@ test('人工模式：计划先审、并行批次后审、重启恢复、不重�
  e=make();p=await e.waitForIdle(p.id);assert.ok(p.pendingReview);await press(e,p,'confirm');p=await e.waitForIdle(p.id);assert.equal(calls.filter(x=>x==='work:equity').length,1);assert.equal(calls.filter(x=>x==='work:risk').length,1);
  while(p.pendingReview){await press(e,p,'confirm');p=await e.waitForIdle(p.id);}assert.equal(p.stage,'accept');assert.ok(!p.error);await press(e,p,'confirm');assert.equal((await e.waitForIdle(p.id)).stage,'done');
 }));
+test('工作流模式只停在团队包声明的关口，不增加计划与批次审核',()=>fixture(async root=>{
+ let {e,p,calls}=await prepare(root,'workflow');
+ assert.equal(p.stage,'confirm-scope');assert.ok(!p.pendingReview);
+ await press(e,p,'confirm');p=await e.waitForIdle(p.id);
+ assert.ok(!p.pendingReview);assert.ok(calls.includes('plan:chief'));
+ assert.equal(p.stage,'accept');
+ await press(e,p,'confirm');assert.equal((await e.waitForIdle(p.id)).stage,'done');
+}));
 test('人工审核：外部修改使卡失效；打回重做当前批次，不重复已经通过的上游',()=>fixture(async root=>{
  let {e,p,calls,pack}=await prepare(root,'human');await press(e,p,'confirm');p=await e.waitForIdle(p.id);await press(e,p,'confirm');p=await e.waitForIdle(p.id);
  const file=path.join(root,'workspace',p.id,pack.manifest.artifacts.find(a=>a.id==='company-snapshot').path);await writeFile(file,(await readFile(file,'utf8'))+'人工修改');await assert.rejects(press(e,p,'confirm'),/交付已变化/);p=await e.get(p.id);
