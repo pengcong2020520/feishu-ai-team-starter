@@ -51,3 +51,16 @@ test('项目事件与状态同库保存，按序读取并对重复入站去重',
     store.close();
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('同一任务重做和重复失败都会形成独立事件', () => {
+  const first = { id: 'p1', stage: 'build', history: [], attempts: [] };
+  const failed = { ...first, attempts: [{ task: 'build:code', node: 'build', role: 'developer',
+    status: 'failed', summary: '首次未通过' }] };
+  const failedAgain = { ...failed, attempts: [...failed.attempts, { task: 'build:code',
+    node: 'build', role: 'developer', status: 'failed', summary: '再次未通过' }] };
+  const completed = { ...failedAgain, history: [{ task: 'build:code', node: 'build', role: 'developer' }] };
+  const redone = { ...completed, history: [...completed.history, { task: 'build:code',
+    node: 'build', role: 'developer' }] };
+  assert.deepEqual(transitionEvents(failed, failedAgain).map(event => event.type), ['task.failed']);
+  assert.deepEqual(transitionEvents(completed, redone).map(event => event.type), ['task.completed']);
+});
