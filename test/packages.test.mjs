@@ -66,6 +66,22 @@ test('飞书入站事件按消息 ID 去重，并只进入所属项目', () => f
   assert.equal((await engine.events(second.id)).filter(item => item.type === 'message.received').length, 0);
 }));
 
+test('正式角色先读取本任务简报，完整讨论仍在项目工作区', () => fixture(async root => {
+  const lock = await installPackage('examples/team-package', root);
+  let workPrompt = '';
+  const engine = createPackageEngine({ root, recorder: createRecorder(root), agent: async args => {
+    if (args.mode === 'work') workPrompt = args.prompt;
+    return fake(args);
+  } });
+  const project = await engine.create({ package: lock, text: '为海豚项目写简报' });
+  await engine.waitForIdle(project.id);
+  const brief = await readFile(path.join(root, 'workspace', project.id, 'context/current-writer.md'), 'utf8');
+  assert.match(brief, /为海豚项目写简报/);
+  assert.match(workPrompt, /先读 context\/current-writer.md/);
+  assert.doesNotMatch(workPrompt, /先读 context\/discussion.md/);
+  assert.match(await readFile(path.join(root, 'workspace', project.id, 'context/discussion.md'), 'utf8'), /海豚项目/);
+}));
+
 test('看板复用已校验的包，工作流动作仍重新核对锁定摘要', () => fixture(async root => {
   const lock = await installPackage('examples/team-package', root);
   const engine = createPackageEngine({ root, agent: fake });

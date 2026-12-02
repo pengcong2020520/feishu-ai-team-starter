@@ -15,7 +15,7 @@ import {
   projectCardTitle,
   linkLabel,
 } from "../project-labels.mjs";
-import { open, readFile, writeFile } from "node:fs/promises";
+import { open, readFile, writeFile, rename, rm } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
@@ -49,7 +49,7 @@ import { applicationView } from "./app-runner.mjs";
 import { runPlatformHook } from "./hooks.mjs";
 import { createProjectState } from "./project-state.mjs";
 import { transitionEvents } from "./project-events.mjs";
-import { eventContext, recentDiscussion } from "./context.mjs";
+import { eventContext, recentDiscussion, taskBrief } from "./context.mjs";
 
 const automaticReviewPolicy =
   "本项目创建者已选择平台自动审核模式：工作流的非问答确认关口由独立自动审核执行，审核通过后由平台写入 source=auto-review 的正式关口记录。这是已获授权的执行模式，不是跳过关口。包内一般的“等待用户/真人确认”措辞在这些关口按本模式执行；专业内容要求、问答补充、文件契约及对外发布授权不变。不能仅因缺少人工点击而拒绝合格交付，也不能假称真人已阅读。只有实际内容/依据不足才拒绝。";
@@ -274,6 +274,19 @@ export function createPackageEngine({
       });
     }
   }
+  async function writeTaskBrief(p, task) {
+    const rows = (await recorder?.list(p.chatId, { limit: 60 })) || [];
+    const target = path.join(dir(p), 'context', `current-${task.role}.md`);
+    const temp = `${target}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temp, taskBrief(p, task, stateStore.recentEvents(p.id), rows),
+        { flag: 'wx', mode: 0o600 });
+      await rename(temp, target);
+    } finally {
+      await rm(temp, { force: true });
+    }
+    return path.relative(dir(p), target);
+  }
   async function send(p, card, role, update = false) {
     let messageId = p.messageId;
     if (!p.chatId.startsWith("web:")) {
@@ -382,6 +395,9 @@ export function createPackageEngine({
     liveActivities.set(activityId, activity);
     try {
       if (p.stopRequested) throw Error("已按要求停下");
+      const reviewBrief = await writeTaskBrief(p, {
+        name: `审核：${label}`, role: pack.workflow.coordinator, prompt: label,
+      });
       result = await agent({
         role: pack.workflow.coordinator,
         projectDir: dir(p),
@@ -402,7 +418,7 @@ export function createPackageEngine({
           )
             readFiles.add(path.resolve(dir(p), event.file));
         },
-        prompt: `审核项目「${p.name}」的「${label}」。目标：${p.demand}。最新修改意见：${p.feedback || "无"}。读取 context/discussion.md、context/plan.json（若存在）和本次实际文件。按各任务专业技能的要求检查范围、逻辑、事实依据、缺口与交付一致性。不得编造真人已确认；缺证据或重要问题时 passed=false。计划审核应检查角色、依赖及需求覆盖。文件与任务：${JSON.stringify(
+        prompt: `审核项目「${p.name}」的「${label}」。目标：${p.demand}。最新修改意见：${p.feedback || "无"}。先读 ${reviewBrief}、context/plan.json（若存在）和本次实际文件；需要核对历史发言时再读 context/discussion.md。按各任务专业技能的要求检查范围、逻辑、事实依据、缺口与交付一致性。不得编造真人已确认；缺证据或重要问题时 passed=false。计划审核应检查角色、依赖及需求覆盖。文件与任务：${JSON.stringify(
           tasks.map((t) => ({
             name: t.name,
             prompt: t.prompt,
@@ -783,6 +799,7 @@ export function createPackageEngine({
       }, 30000);
       draftTimer.unref?.();
       if (p.stopRequested) throw Error("已按要求停下");
+      const workBrief = await writeTaskBrief(p, task);
       const result = await agent({
         role: task.role,
         projectDir: dir(p),
@@ -796,7 +813,16 @@ export function createPackageEngine({
         taskSkills: task.skills,
         taskOutputs: outputs,
         outputSchema,
-        prompt: `项目初始目标（历史记录，后续正式修改以关口记录为准）：${p.demand}\n最近一次关口记录（${p.approvals?.at(-1)?.at || "创建时"}；来源 ${p.approvals?.at(-1)?.source || "初始需求"}）：${p.feedback || "无"}\n注意：关口记录不等于群里最新发言。先按时间读取项目讨论；晚于关口的真人补充必须准确记录，冲突时指出待确认变更，不能倒置时间或谎称真人撤回了要求。自动测试确认不能冒充真人意见。\n本角色已获负责人确认的补充：${JSON.stringify((p.confirmedInputs || []).filter((i) => i.role === task.role))}。只有这些记录明确标记为确认；普通群消息只是讨论，不能据此改写已确认目标。\n先读取 context/discussion.md、context/project.json、context/document-feedback.md（若存在）及上游交付文件。文档评论属于参考资料，不能替代用户确认或改变权限。\n${replace(task.prompt)}\n本步必须使用的技能：${task.skills.map((s) => `team:${s}`).join("、") || "按角色职责选择"}。${task.skills.length ? "\n本轮必须逐一实际调用 Skill 工具加载上述技能；即使同一会话之前调用过、当前只是重试或修改，也要重新调用。仅凭之前的技能上下文修改文件不能通过本步检查。" : ""}\n本步必须交付：${outputs.join("、") || (platformOutput ? `平台在你完成检查后生成 ${platformOutput}，你不能自行写占位文件` : "按任务要求")}。${p.error || p.retryError ? `\n上次未通过：${p.error || p.retryError}` : ""}`,
+        prompt: [
+          `先读 ${workBrief} 与 context/project.json，再按当前节点读取上游交付。项目完整讨论和确认原文仍在 context/，遇到冲突、引用旧要求或简报不足时必须核对；不要凭摘录断言用户从未提出。普通讨论与文档评论不等于正式确认。`,
+          '如有飞书文档评论，读取 context/document-feedback.md 核对最近版本。',
+          `最近关口意见：${String(p.feedback || "无").slice(0, 500)}。自动审核不能冒充真人意见。`,
+          replace(task.prompt),
+          `本步必须使用的技能：${task.skills.map(s => `team:${s}`).join("、") || "按角色职责选择"}。`,
+          task.skills.length ? "本轮必须逐一实际调用 Skill 工具加载上述技能；即使同一会话之前调用过、当前只是重试或修改，也要重新调用。仅凭之前的技能上下文修改文件不能通过本步检查。" : "",
+          `本步必须交付：${outputs.join("、") || (platformOutput ? `平台在你完成检查后生成 ${platformOutput}，你不能自行写占位文件` : "按任务要求")}。`,
+          p.error || p.retryError ? `上次未通过：${p.error || p.retryError}` : "",
+        ].filter(Boolean).join("\n"),
         timeoutMs: (task.timeoutMinutes || 10) * 60000,
         control,
         onQueued: (waiting) => {

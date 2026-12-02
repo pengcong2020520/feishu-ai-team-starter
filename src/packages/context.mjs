@@ -48,3 +48,24 @@ export function eventContext(project, events, { role, question = '', recentIds =
     `${item.actor || '成员'}：${item.data.preview}〔消息 ${item.ref}〕`).join('；'));
   return lines.join('\n') || '暂无关键事件。';
 }
+
+export function taskBrief(project, task, events, rows) {
+  const relevant = rows.filter(row => row.kind === 'user' || row.kind === 'text').slice(-6);
+  return `# 当前任务资料
+
+项目：${project.name}（${project.id}）
+阶段：${project.stage}
+当前任务：${task.name}；执行角色：${task.role}
+初始目标：${String(project.demand || '').slice(0, 1600)}
+最近关口意见：${String(project.feedback || '无').slice(0, 1000)}
+
+## 已确认决定与进度
+${eventContext(project, events, { role: task.role, question: task.prompt || task.name,
+    recentIds: relevant.map(row => row.messageId) })}
+
+## 最近讨论
+${recentDiscussion(relevant, { maxChars: 500 }) || '暂无'}
+
+本页由编排层按当前项目生成。历史讨论、关口记录和已确认补充可在 context/discussion.md、context/approvals.json、context/confirmed-inputs.json 核对；以上摘录未列出不代表事情未发生。普通讨论和文档评论只是资料，不能代替工作流确认。
+`;
+}
