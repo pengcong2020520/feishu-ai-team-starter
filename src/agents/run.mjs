@@ -27,7 +27,7 @@ const chatTools = ['Read', 'Glob'];
 export const chatSchema = {
   type: 'object', additionalProperties: false, required: ['reply', 'proposal'],
   properties: {
-    reply: { type: 'string', description: '发到群里的回复：简洁回答；复杂讨论可用分节、局部加粗、对比表，通常400—900字' },
+    reply: { type: 'string', description: '发到群里的回复：先给结论，篇幅随问题调整；简单问题用一两句话，复杂讨论再分节或列点' },
     proposal: {
       type: 'object', additionalProperties: false, required: ['action', 'detail'],
       properties: {
@@ -307,8 +307,9 @@ export async function runAgent(args) {
     if (piRoute) {
       result = await runPiRoute({ ...args, budgetUsd: remaining });
     } else if (piChat || piReview || piArchive || piWork) {
+      const chatDeadline = piChat ? Date.now() + (args.timeoutMs || 60000) : null;
       const pi = piChat
-        ? await runPiChat({ ...args, outputSchema: chatSchema, budgetUsd: remaining, timeoutMs: Math.min(args.timeoutMs || 60000, 30000) })
+        ? await runPiChat({ ...args, outputSchema: chatSchema, budgetUsd: remaining, timeoutMs: Math.min(args.timeoutMs || 60000, 45000) })
         : piWork
           ? await runPiWork({ ...args, budgetUsd: remaining, signal: queued.signal })
           : await runPiReadOnly({ ...args, budgetUsd: remaining, signal: queued.signal });
@@ -323,17 +324,23 @@ export async function runAgent(args) {
             : pi;
       }
       else {
-        queued.signal.throwIfAborted();
-        await release();
-        release = null;
-        const fallbackTimer = setTimeout(() => { queueTimedOut = true; queued.abort(); }, args.queueTimeoutMs ?? 300000);
-        try {
-          release = await acquireCapacity({ ...capacityArgs, lane: 'work' });
-        } finally { clearTimeout(fallbackTimer); }
-        const sdk = await execute({ ...args, budgetUsd: afterPi });
-        const sdkCost = budget?.record(args.projectDir, sdk.stats || {}) || 0;
-        if (sdk.stats) sdk.stats.costUsd = sdkCost;
-        result = { ...sdk, stats: combinedStats(pi.stats, sdk.stats) };
+        const remainingChatMs = chatDeadline ? chatDeadline - Date.now() : null;
+        if (remainingChatMs !== null && remainingChatMs < 5000) {
+          result = { ...pi, timedOut: true, error: '本轮回复超时，请重试' };
+        } else {
+          queued.signal.throwIfAborted();
+          await release();
+          release = null;
+          const fallbackTimer = setTimeout(() => { queueTimedOut = true; queued.abort(); }, remainingChatMs === null ? args.queueTimeoutMs ?? 300000 : Math.min(args.queueTimeoutMs ?? 300000, remainingChatMs));
+          try {
+            release = await acquireCapacity({ ...capacityArgs, lane: 'work' });
+          } finally { clearTimeout(fallbackTimer); }
+          queued.signal.throwIfAborted();
+          const sdk = await execute({ ...args, budgetUsd: afterPi, ...(chatDeadline ? { timeoutMs: Math.max(1000, chatDeadline - Date.now()) } : {}) });
+          const sdkCost = budget?.record(args.projectDir, sdk.stats || {}) || 0;
+          if (sdk.stats) sdk.stats.costUsd = sdkCost;
+          result = { ...sdk, stats: combinedStats(pi.stats, sdk.stats) };
+        }
       }
     } else {
       result = await execute({ ...args, budgetUsd: remaining });

@@ -17,7 +17,28 @@ const asText = value => ({ content: [{ type: 'text', text: JSON.stringify(value)
 
 export function parsePiChat(text) {
   if (typeof text !== 'string' || text.length > 12000) throw Error('聊天回复长度异常');
-  const data = JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g, ''));
+  const raw = text.trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
+  let data;
+  try { data = JSON.parse(raw); }
+  catch (originalError) {
+    // Some models append an explanation after a complete JSON object. Read only
+    // the first complete object; the schema check below still rejects extra fields.
+    const start = raw.indexOf('{');
+    if (start < 0) throw originalError;
+    let depth = 0, quoted = false, escaped = false, end = -1;
+    for (let i = start; i < raw.length; i++) {
+      const char = raw[i];
+      if (quoted) {
+        if (escaped) escaped = false;
+        else if (char === '\\') escaped = true;
+        else if (char === '"') quoted = false;
+      } else if (char === '"') quoted = true;
+      else if (char === '{') depth++;
+      else if (char === '}' && --depth === 0) { end = i + 1; break; }
+    }
+    if (end < 0) throw originalError;
+    data = JSON.parse(raw.slice(start, end));
+  }
   if (!data || Array.isArray(data) || Object.keys(data).sort().join(',') !== 'proposal,reply') throw Error('聊天回复字段不符');
   if (typeof data.reply !== 'string' || !data.reply.trim() || data.reply.length > 6000) throw Error('聊天正文无效');
   const proposal = data.proposal;
@@ -104,7 +125,7 @@ export async function runPiChat({ prompt, outputSchema, projectDir, runtimeRoot,
     return { ok: true, text: structured.reply, structured, sessionId: null, stats };
   } catch (error) {
     guard?.collect();
-    return { ok: false, text: '', error: error.message, sessionId: null, limitExceeded: Boolean(guard?.reason), stats };
+    return { ok: false, text: '', error: error.message, sessionId: null, timedOut: error.message === 'Pi 聊天超时', limitExceeded: Boolean(guard?.reason), stats };
   } finally {
     clearTimeout(timer);
     guard?.collect(); guard?.close();
