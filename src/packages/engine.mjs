@@ -770,6 +770,7 @@ export function createPackageEngine({
     const outputs = (task.outputs || []).map(
       (id) => pack.manifest.artifacts.find((a) => a.id === id).path,
     ).filter(file => file !== platformOutput);
+    const documentArtifactIds = [...new Set([...(task.outputs || []), ...(task.documentHints?.outputs || [])])];
     await record(p, {
       kind: "text",
       role: task.role,
@@ -783,7 +784,7 @@ export function createPackageEngine({
         if (syncing) return;
         syncing = true;
         void documentSync(p, pack, {
-          ids: task.outputs || [],
+          ids: documentArtifactIds,
           status: "草稿 · 尚未通过交付检查",
         }).finally(() => {
           syncing = false;
@@ -792,6 +793,9 @@ export function createPackageEngine({
       draftTimer.unref?.();
       if (p.stopRequested) throw Error("已按要求停下");
       const workBrief = await writeTaskBrief(p, task);
+      const documentSkills = [...new Set([...task.skills, ...(task.documentHints?.skills || [])])];
+      const documentOutputs = [...new Set([...outputs, ...(task.documentHints?.outputs || [])
+        .map(id => pack.manifest.artifacts.find(a => a.id === id).path)])];
       const result = await agent({
         role: task.role,
         projectDir: dir(p),
@@ -804,6 +808,8 @@ export function createPackageEngine({
         execution: outputSchema ? 'sdk' : task.execution,
         taskSkills: task.skills,
         taskOutputs: outputs,
+        documentSkills,
+        documentOutputs,
         outputSchema,
         prompt: [
           `先读 ${workBrief} 与 context/project.json，再按当前节点读取上游交付。项目完整讨论和确认原文仍在 context/，遇到冲突、引用旧要求或简报不足时必须核对；不要凭摘录断言用户从未提出。普通讨论与文档评论不等于正式确认。`,
@@ -812,6 +818,7 @@ export function createPackageEngine({
           replace(task.prompt),
           `本步必须使用的技能：${task.skills.map(s => `team:${s}`).join("、") || "按角色职责选择"}。`,
           task.skills.length ? "本轮必须逐一实际调用 Skill 工具加载上述技能；即使同一会话之前调用过、当前只是重试或修改，也要重新调用。仅凭之前的技能上下文修改文件不能通过本步检查。" : "",
+          task.documentHints?.outputs.length ? `若本轮产出 ${task.documentHints.outputs.map(id => pack.manifest.artifacts.find(a => a.id === id).path).join("、")}，须加载对应写作 Skill：${task.documentHints.skills.map(s => `team:${s}`).join("、")}。` : "",
           `本步必须交付：${outputs.join("、") || (platformOutput ? `平台在你完成检查后生成 ${platformOutput}，你不能自行写占位文件` : "按任务要求")}。`,
           p.error || p.retryError ? `上次未通过：${p.error || p.retryError}` : "",
         ].filter(Boolean).join("\n"),
@@ -850,6 +857,18 @@ export function createPackageEngine({
           await runPlatformHook({ project: p, node: task, pack, directory: dir(p), save: () => save(p.id) });
         }
         await validateOutputs(pack, task, dir(p), round);
+        for (const id of task.documentHints?.outputs || []) {
+          const artifact = pack.manifest.artifacts.find(a => a.id === id);
+          const exists = await safeFile(dir(p), artifact.path).then(() => true, e => {
+            if (e.code === 'ENOENT') return false;
+            throw e;
+          });
+          if (!exists) continue;
+          const owners = task.documentHints.skills.filter(skillId =>
+            pack.manifest.skills.find(skill => skill.id === skillId).outputs.includes(artifact.path));
+          if (!owners.some(skillId => used.has(`team:${skillId}`) || used.has(skillId)))
+            throw Error(`条件文档 ${artifact.path} 的写作技能未加载成功：${owners.join('、')}`);
+        }
         if (
           task.validator === "files" &&
           (task.outputs || []).some(
@@ -907,7 +926,7 @@ export function createPackageEngine({
           }
         }
         await documentSync(p, pack, {
-          ids: task.outputs || [],
+          ids: documentArtifactIds,
           status: "阶段交付",
         });
       }

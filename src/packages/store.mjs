@@ -45,12 +45,37 @@ export async function loadPackage(dir) {
   const hashes = Object.fromEntries([...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([name, bytes]) => [name, digest(bytes)]));
   return { ...definition, dir: path.resolve(dir), files, hashes, hash: digest(JSON.stringify(hashes)) };
 }
+
+// 新分发的 Markdown 产物必须有可追溯到本产物的 Skill 写作参考。
+// 旧安装包仍可由 loadPackage 读取，保持已锁定项目的版本和工作流不变。
+export function validateDocumentProfiles(pack) {
+  const { manifest, workflow, files } = pack;
+  for (const skill of manifest.skills) for (const file of skill.resources.filter(file => file.endsWith('/references/document-profile.md'))) {
+    const content = files.get(file)?.toString() || '';
+    if (!content.trim() || content.length > 8000) throw Error(`Skill ${skill.id} 的文档写作参考必须为 1～8000 字符：${file}`);
+  }
+  const candidates = artifact => manifest.skills.filter(skill => skill.outputs.includes(artifact.path)
+    && skill.resources.some(file => file.endsWith('/references/document-profile.md')
+      && files.get(file)?.toString().includes(artifact.path)));
+  for (const artifact of manifest.artifacts.filter(item => item.format === 'markdown')) {
+    if (!candidates(artifact).length) throw Error(`Markdown 产物 ${artifact.path} 缺少对应 Skill 写作参考；请调研后加入 references/document-profile.md`);
+  }
+  const tasks = workflow.nodes.flatMap(node => node.type === 'plan' ? node.tasks : node.type === 'task' ? [node] : []);
+  for (const task of tasks) for (const id of [...task.outputs, ...(task.documentHints?.outputs || [])]) {
+    const artifact = manifest.artifacts.find(item => item.id === id);
+    if (artifact?.format !== 'markdown') continue;
+    const allowed = task.documentHints?.outputs.includes(id) ? task.documentHints.skills : task.skills;
+    if (!candidates(artifact).some(skill => allowed.includes(skill.id)))
+      throw Error(`任务 ${task.id} 的 Markdown 产物 ${artifact.path} 未指定负责的文档 Skill 写作参考`);
+  }
+  return pack;
+}
 export async function atomicJson(file, value) {
   await mkdir(path.dirname(file), { recursive: true }); const temp = `${file}.${randomUUID()}.tmp`;
   try { await writeFile(temp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 }); await rename(temp, file); } finally { await rm(temp, { force: true }); }
 }
 export async function exportPackage(dir, target) {
-  const p = await loadPackage(dir);
+  const p = validateDocumentProfiles(await loadPackage(dir));
   const bundle = { format: 'feishu-team-bundle/1', package: { id: p.manifest.id, version: p.manifest.version, hash: p.hash }, files: Object.fromEntries([...p.files].map(([name, data]) => [name, { sha256: p.hashes[name], base64: data.toString('base64') }])) };
   // 不覆盖源包；导出物也不能自行改变随后计算的清单。
   if (inside(path.resolve(dir), path.resolve(target))) throw Error('导出文件请放在团队包目录之外');
@@ -95,7 +120,7 @@ async function downloadGitHub(source, dir) {
 export async function installPackage(source, root = process.cwd()) {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'feishu-team-install-'));
   try {
-    const p = /^https:/.test(source) ? await downloadGitHub(source, temp) : (await lstat(source)).isDirectory() ? await loadPackage(source) : await unpack(source, temp);
+    const p = validateDocumentProfiles(/^https:/.test(source) ? await downloadGitHub(source, temp) : (await lstat(source)).isDirectory() ? await loadPackage(source) : await unpack(source, temp));
     const destination = path.join(root, 'data/packages', p.manifest.id, p.manifest.version, p.hash);
     await mkdir(path.dirname(destination), { recursive: true });
     // 临时目录原子发布；同一版本不同内容保留不同摘要，已有项目锁定原内容。

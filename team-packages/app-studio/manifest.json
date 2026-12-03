@@ -3,7 +3,7 @@
   "runtime": "feishu-team/1",
   "id": "app-studio",
   "name": "筑域 · 应用开发团队",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "description": "五角色按规格、架构、实现、复核、测试与本机发布协作，交付 Node.js 前后端和 SQLite 数据库应用。",
   "author": "Feishu AI Team contributors",
   "license": "MIT; upstream notices apply",
@@ -180,71 +180,79 @@
   "skills": [
     {
       "id": "specify",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "path": "skills/specify/SKILL.md",
       "description": "specify",
       "inputs": [
         "已确认的项目规格和上游产物"
       ],
       "outputs": [
-        "技能规定的项目交付"
+        "spec/spec.md"
       ],
       "tools": [
         "Read",
         "Write"
       ],
-      "resources": []
+      "resources": [
+        "skills/specify/references/document-profile.md"
+      ]
     },
     {
       "id": "interaction",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "path": "skills/interaction/SKILL.md",
       "description": "interaction",
       "inputs": [
         "已确认的项目规格和上游产物"
       ],
       "outputs": [
-        "技能规定的项目交付"
+        "design/interaction.md"
       ],
       "tools": [
         "Read",
         "Write"
       ],
-      "resources": []
+      "resources": [
+        "skills/interaction/references/document-profile.md"
+      ]
     },
     {
       "id": "architecture",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "path": "skills/architecture/SKILL.md",
       "description": "architecture",
       "inputs": [
         "已确认的项目规格和上游产物"
       ],
       "outputs": [
-        "技能规定的项目交付"
+        "architecture/plan.md"
       ],
       "tools": [
         "Read",
         "Write"
       ],
-      "resources": []
+      "resources": [
+        "skills/architecture/references/document-profile.md"
+      ]
     },
     {
       "id": "task-breakdown",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "path": "skills/task-breakdown/SKILL.md",
       "description": "task-breakdown",
       "inputs": [
         "已确认的项目规格和上游产物"
       ],
       "outputs": [
-        "技能规定的项目交付"
+        "architecture/tasks.md"
       ],
       "tools": [
         "Read",
         "Write"
       ],
-      "resources": []
+      "resources": [
+        "skills/task-breakdown/references/document-profile.md"
+      ]
     },
     {
       "id": "architecture-review",
@@ -477,12 +485,16 @@
     "manifest.json",
     "skills/architecture-review/SKILL.md",
     "skills/architecture/SKILL.md",
+    "skills/architecture/references/document-profile.md",
     "skills/bug-fix/SKILL.md",
     "skills/deployment/SKILL.md",
     "skills/implementation/SKILL.md",
     "skills/interaction/SKILL.md",
+    "skills/interaction/references/document-profile.md",
     "skills/specify/SKILL.md",
+    "skills/specify/references/document-profile.md",
     "skills/task-breakdown/SKILL.md",
+    "skills/task-breakdown/references/document-profile.md",
     "skills/verification/SKILL.md"
   ],
   "application": {

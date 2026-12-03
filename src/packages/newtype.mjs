@@ -1,5 +1,5 @@
 // 本文件只包含本平台适配代码；上游角色文字在使用者安装时按固定提交下载。
-import { mkdir, writeFile, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, readFile, writeFile, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { installPackage, digest } from "./store.mjs";
@@ -90,14 +90,16 @@ export async function installNewtype(root = process.cwd(), fetchImpl = fetch) {
         ?.trim();
       if (!instructions) throw Error(`无法解析上游角色 ${id}，停止适配`);
       await write(`upstream/${id}.toml`, toml);
+      const sid = id + "-method";
+      const documentProfile = `skills/${sid}/references/document-profile.md`;
+      await write(documentProfile, await readFile(new URL(`./newtype-profiles/${id}.md`, import.meta.url), 'utf8'));
       const adaptation = `\n\n## 飞书适配（本平台修改）\n用户已选择本团队，由平台执行角色调度；不要调用 spawn/wait/close、安装器、Bash 或修改全局配置。你只执行本次指定的角色任务，输出中文。跨角色交接通过项目文件，由平台决定下一步。必须使用 team:${id}-method 技能。只读本项目上下文；实际产物写入 ${folder}/。检索使用 mcp__research__search，网页读取用 mcp__research__read_url；工具不可用时记录缺口，不编造检索。PDF、音视频当前需用户提供提取文本。\n`;
       const evidence =
         "\n来源审计：公开网页读取后由平台保存 context/source-ledger.jsonl 和 context/sources/，优先读这些缓存，保留 sourceId、URL、抓取时间与原文所属日期。搜索摘要不能充当已核实全文。用户提供的材料标为用户材料；演示材料不写成外部事实。确认审计：归档前读 context/approvals.json，只描述记录中的关口、动作、时间、actor 和 source；local 表示本机入口，admin 表示管理员代办，均不能据此声称某真人已经逐字审阅。没有记录就标记确认来源未知，不编造签字或通过结论。\n";
       await write(`agents/${id}.md`, instructions + adaptation + evidence);
-      const sid = id + "-method";
       await write(
         `skills/${sid}/SKILL.md`,
-        `---\nname: ${sid}\ndescription: ${description}\n---\n\n本技能改编自 Newtype，原始许可 SUL-1.0，参见包内 THIRD_PARTY_NOTICES.md。\n\n${instructions}${adaptation}${evidence}\n以本次任务列出的文件为交付契约。引用资料时给出来源、日期和不确定性。\n`,
+        `---\nname: ${sid}\ndescription: ${description}\n---\n\n本技能改编自 Newtype，原始许可 SUL-1.0，参见包内 THIRD_PARTY_NOTICES.md。\n\n${instructions}${adaptation}${evidence}\n以本次任务列出的文件为交付契约。写 Markdown 时使用本轮已提供的[本角色文档写作参考](references/document-profile.md)；若本轮未提供，再读取该资源。按实际交付类型组织，引用资料时给出来源、日期和不确定性。\n`,
       );
       definitions.push({
         id,
@@ -121,13 +123,13 @@ export async function installNewtype(root = process.cwd(), fetchImpl = fetch) {
       });
       skills.push({
         id: sid,
-        version: "1.0.1",
+        version: "1.0.2",
         path: `skills/${sid}/SKILL.md`,
         description,
         inputs: ["用户简报", "当前项目已有资料"],
-        outputs: [folder + "/result.md"],
+        outputs: [folder + "/result.md", ...(id === 'archivist' ? ['.newtype/knowledge/accepted.md'] : [])],
         tools: ["Read", "Write", ...(network ? ["WebFetch", "WebSearch"] : [])],
-        resources: [],
+        resources: [documentProfile],
       });
       artifacts.push({
         id,
@@ -283,7 +285,7 @@ export async function installNewtype(root = process.cwd(), fetchImpl = fetch) {
       runtime: "feishu-team/1",
       id: "newtype-editorial",
       name: "文枢 · Newtype 内容团队",
-      version: "1.0.1",
+      version: "1.0.2",
       description:
         "Newtype 八角色的飞书适配；按目标选择研究、提取、写作、编辑、核查和归档。",
       author: "newtype-01; Feishu adapter contributors",

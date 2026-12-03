@@ -8,6 +8,24 @@ import { acquireCapacity } from '../src/agents/capacity.mjs';
 import { roles } from '../src/agents/roles.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+test('SDK 正式文档只带当前任务 Skill 的专属写作参考', async () => {
+  const project = await mkdtemp(path.join(root, 'test-project-')), captured = [];
+  const resource = path.join(root, 'team-packages/app-studio/skills/architecture/references/document-profile.md');
+  const definition = {
+    name: '架构师', tools: ['Read', 'Write', 'Glob', 'Skill'], read: ['architecture', 'context'], write: ['architecture'],
+    skills: ['team:architecture'], sharedPrompt: '', promptText: '', pluginPath: path.join(root, 'team-packages/app-studio'), model: 'default',
+    skillOutputs: { architecture: ['architecture/plan.md'] },
+    skillResources: { architecture: [{ name: 'skills/architecture/references/document-profile.md', path: resource }] },
+  };
+  const fake = async function* ({ options }) { captured.push(options.systemPrompt.prompt); yield { type: 'result', subtype: 'success', result: '完成' }; };
+  try {
+    await createRunAgent(fake)({ role: 'architect', projectDir: project, prompt: '写架构方案', definition, taskSkills: ['architecture'], taskOutputs: ['architecture/plan.md'] });
+    assert.match(captured[0], /应用架构方案写作参考/);
+    assert.match(captured[0], /边界与结构/);
+    await createRunAgent(fake)({ role: 'architect', projectDir: project, prompt: '写结构化回执', definition, taskSkills: ['architecture'], taskOutputs: ['architecture/plan.json'] });
+    assert.doesNotMatch(captured[1], /应用架构方案写作参考/);
+  } finally { await rm(project, { recursive: true, force: true }); }
+});
 test('三个执行名额占满时，群聊排队超时与主动停止分开，尚未调用模型',async()=>{
   const runtime=await mkdtemp(path.join(root,'test-project-')),releases=[];let queued=false;
   try{

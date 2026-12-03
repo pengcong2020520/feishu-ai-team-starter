@@ -15,6 +15,37 @@ const pack = { workflow: { coordinator: 'chief' }, manifest: { artifacts: [{ id:
 async function setup(root, id) { const p = { id, name: id, chatId: `oc_${id}`, botBindings: { chief: id } }; await mkdir(path.join(root, 'workspace', id, 'report'), { recursive: true }); await mkdir(path.join(root, 'workspace', id, 'context')); await writeFile(path.join(root, 'workspace', id, 'report/main.md'), '# 报告\n项目 ' + id); return p; }
 function transport() { const calls = [], comments = new Map(); return { calls, comments, documents: bot => ({ create: async title => { calls.push(['create', bot, title]); return bot; }, share: async (...args) => calls.push(['share', ...args]), append: async (...args) => calls.push(['append', ...args]), comments: async id => comments.get(id) || [] }) }; }
 
+test('筑页条件 PRD 与清单在确认关口前同步成两份飞书文档', () => fixture(async root => {
+  const lock = await installPackage('team-packages/web-studio', root), calls = [], cards = [];
+  let sequence = 0;
+  const feishu = {
+    sendCard: async (_chat, card) => { cards.push(card); return `card-${cards.length}`; },
+    patchCard: async (_id, card) => { cards.push(card); }, sendText: async () => {},
+    documents: () => ({ create: async title => { const id = `doc-${++sequence}`; calls.push(['create', id, title]); return id; },
+      share: async id => calls.push(['share', id]), append: async (id, markdown) => calls.push(['append', id, markdown]), comments: async () => [] }),
+  };
+  const roles = { product: 'product', designer: 'designer', developer: 'developer' };
+  const projects = { prepare: async ({ projectId }) => ({ id: projectId, chatId: 'oc_web_project', name: '报名页' }),
+    authorize: async () => ({ ok: true }), syncContext: async () => {}, notice: async () => '' };
+  const engine = createPackageEngine({ root, feishu, recorder: createRecorder(root), bindings: () => ({ roles }), projects,
+    agent: async args => {
+      if (args.outputSchema?.properties?.artifacts) return fakeDelivery(args);
+      for (const skill of args.definition.skills) args.onProgress?.({ tool: 'Skill', file: skill, status: 'succeeded' });
+      await writeFile(path.join(args.projectDir, 'docs/prd.md'), ['# 模拟报名页', '## 产品概述', '## 目标用户与场景', '## 用户故事', '假如打开页面，当提交报名，那么看到成功。', '## 页面与状态', 'default', '## 边界情况', '## 功能需求', 'FR-001 报名', '## 成功标准', 'SC-001 成功', '## 假设', '## 本期不做'].join('\n'));
+      await writeFile(path.join(args.projectDir, 'docs/outline.json'), JSON.stringify({ title: '模拟报名页', blocks: [{ name: '首页', content: '报名' }], states: [{ id: 'default', name: '默认', desc: '填写' }] }));
+      await writeFile(path.join(args.projectDir, 'docs/checklist.md'), '# 需求检查清单\n\n' + Array.from({ length: 14 }, (_, i) => `- [x] CHK${String(i + 1).padStart(3, '0')} 已检查`).join('\n'));
+      return { ok: true, text: '已完成 PRD 和检查清单', stats: {} };
+    } });
+  const project = await engine.create({ package: lock, text: '制作报名页', options: { channel: 'feishu' }, identity: 'owner' });
+  const current = await engine.waitForIdle(project.id);
+  assert.equal(current.stage, 'confirm-prd');
+  assert.equal(calls.filter(call => call[0] === 'create').length, 2);
+  assert.equal(calls.filter(call => call[0] === 'append').length, 2);
+  const items = (await engine.snapshot())[0].documents.items;
+  assert.deepEqual(items.map(item => item.artifactId).sort(), ['checklist', 'prd']);
+  assert.ok(JSON.stringify(cards.at(-1)).includes('https://feishu.cn/docx/'));
+}));
+
 test('同步串行幂等、跨项目文档及评论隔离，评论不会触发流程动作', () => fixture(async root => {
   const p = await setup(root, 'one'), q = await setup(root, 'two'), remote = transport(), notifications = [];
   const sync = createDocumentSync({ root, feishu: remote, onFeedback: async (p, n) => notifications.push([p.id, n]) });

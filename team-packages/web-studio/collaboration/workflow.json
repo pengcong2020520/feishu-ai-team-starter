@@ -34,7 +34,17 @@
       "outputs": [],
       "next": "confirm-prd",
       "validator": "web-clarify",
-      "questions": "questions"
+      "questions": "questions",
+      "documentHints": {
+        "skills": [
+          "prd-spec",
+          "spec-checklist"
+        ],
+        "outputs": [
+          "prd",
+          "checklist"
+        ]
+      }
     },
     {
       "id": "questions",

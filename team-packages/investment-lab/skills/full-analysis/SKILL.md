@@ -13,6 +13,8 @@ description: 综合研究；用于组织研究、综合证据与情景中的相�
 区分事实、用户假设、推断和未知；缺失数据不补成数字。结论保留反证、何种新证据会改变判断、待补材料；重大证据冲突不能由主理人抹掉。只有用户要求才给评级，评级同时写明期限。不下单。
 当前任务指定 Skill 和交付文件优先于上游宿主工具写法；必须实际调用指定的 team:<技能名>，不能只读提示词就声称用了 Skill。
 
+本轮若平台已提供本技能写作参考，直接按它组织；否则读取技能资源 `skills/full-analysis/references/document-profile.md`。研究方法、证据规则和交付契约仍以本技能为准。
+
 ## 上游研究方法
 A full analysis looks at a company from several disciplines and weighs them into one view. Past research on the company (recall_memory) shows what was thought before and what was learned; it is context, not evidence about today. A plan (update_plan) lets the user follow the work as it goes.
 

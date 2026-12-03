@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { mkdir, readFile, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
-import { loadPackage, exportPackage, installPackage, listPackages, latestPackages, lockedPackage } from '../src/packages/store.mjs';
+import { loadPackage, validateDocumentProfiles, exportPackage, installPackage, listPackages, latestPackages, lockedPackage } from '../src/packages/store.mjs';
 import { applicationPreflight } from '../src/packages/app-runner.mjs';
 import { installNewtype } from '../src/packages/newtype.mjs';
 import { bindRole } from '../src/packages/bindings.mjs';
@@ -13,7 +13,7 @@ import { serviceStatus, startService } from '../src/setup/service.mjs';
 export async function teamPack(argv, { root = process.cwd(), log = console.log } = {}) {
   const [command, source, ...rest] = argv;
   if (command === 'validate') {
-    const p = await loadPackage(source); log(JSON.stringify({ ok: true, id: p.manifest.id, version: p.manifest.version, roles: p.manifest.roles.length, hash: p.hash }, null, 2)); return;
+    const p = validateDocumentProfiles(await loadPackage(source)); log(JSON.stringify({ ok: true, id: p.manifest.id, version: p.manifest.version, roles: p.manifest.roles.length, hash: p.hash }, null, 2)); return;
   }
   if (command === 'export') { if (!rest[0]) throw Error('请指定输出 .team.json 文件'); log(JSON.stringify(await exportPackage(source, rest[0]), null, 2)); return; }
   if (command === 'install') {

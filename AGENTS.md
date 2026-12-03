@@ -16,7 +16,7 @@
 - 飞书入站附件由原消息所在会话的机器人通过 `im.v1.messageResource.get` 下载。PDF（需 pdftotext）、XLSX、CSV/文本提取有界内容；图片须配置 `MODEL_VISION_NAME` 且模型真实支持图片输入，识图失败明确标未读。附件提取结果随原消息记录进入项目讨论，不能把文件名或 key 当作已读内容。单条最多处理 3 个附件、每个最多 8 MB，超出部分要明确提示未读。
 - 可选项目费用阈值用 `AGENT_PROJECT_BUDGET_USD` 与模型百万 token 价格设置，SQLite 持久化估算用量。预算用尽返回可重试错误；不得假称这个估算是服务商的精确账单。
 - 角色和管理员的飞书回复使用 `src/presentation.mjs`：先给当前问题的结论，篇幅随任务调整，避免机械三节模板。卡片动作、文档跳转、普通对话须在呈现上可辨。
-- 所有团队包发布的飞书文档遵循[文档写作与呈现规范](docs/reference/document-presentation.md)：先定类型、读者和大纲，正文与过程记录分开；发布前检查唯一主标题、正文、占位与重复内容。专业 Skill 的章节、字段、编号、来源和篇幅优先，不能为通用格式改写其契约。
+- 团队包的每种 Markdown 交付物先查本任务 Skill 的写作参考；缺少文档结构或风格依据时，作者查证适用的一手专业指南或可信开源模板，记录来源与取舍。每份文档都要在负责的 Skill 下登记 `references/document-profile.md`，写明实际交付路径；Skill 已有模板时可简要引用。文件须列入 `manifest.files` 与对应 `manifest.skills[].resources`，真实路径须列入该 Skill 的 `outputs`，再发布新版。新包安装、导出和校验会核对这项对应关系；已安装旧包按锁定版本继续读取。行文脉络、章节和内容由 Skill 决定；[飞书文档规范](docs/reference/document-presentation.md)只补充标题、来源、版本和呈现检查。平台不会在每轮生成时自动联网找模板，发布前的通用格式检查也不代替专业审稿。
 - 群消息和管理员私聊必须保留真实入站身份与顺序。普通讨论不等于审批；工作台也不能凭客户端自称管理员。管理员试跑不应用草稿；应用须有匹配版本的真实通过记录。见 [群聊协调](docs/architecture/conversation-routing.md)、[团队包标准](docs/reference/team-pack-spec.md)。
 
 ## 修改规则

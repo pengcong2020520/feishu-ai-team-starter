@@ -14,10 +14,12 @@ async function fixture() {
   const projectDir = path.join(root, 'workspace/p');
   const pluginPath = path.join(root, 'plugin');
   await mkdir(path.join(projectDir, 'report'), { recursive: true });
-  await mkdir(path.join(pluginPath, 'skills/proof'), { recursive: true });
+  await mkdir(path.join(pluginPath, 'skills/proof/references'), { recursive: true });
   const skill = path.join(pluginPath, 'skills/proof/SKILL.md');
+  const profile = path.join(pluginPath, 'skills/proof/references/document-profile.md');
   await writeFile(skill, '---\nname: proof\ndescription: 校对\n---\n检查文字。');
-  const definition = { sharedPrompt: '团队规则', promptText: '校对员', read: ['report/'], write: ['report/'], skills: ['team:proof'], pluginPath, skillFiles: [await realpath(skill)], knowledgePages: [] };
+  await writeFile(profile, '# 校对报告参考\n逐条给出原句、问题和建议改写。');
+  const definition = { sharedPrompt: '团队规则', promptText: '校对员', read: ['report/'], write: ['report/'], skills: ['team:proof'], pluginPath, skillFiles: [await realpath(skill), await realpath(profile)], skillOutputs: { proof: ['report/result.md'] }, skillResources: { proof: [{ name: 'skills/proof/references/document-profile.md', path: await realpath(profile) }] }, knowledgePages: [] };
   return { root, projectDir, definition };
 }
 
@@ -44,7 +46,7 @@ test('Pi text task loads real Skill and writes only declared output', async () =
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('Pi Markdown 任务使用统一文档规范，JSON 任务不增加写作提示', async () => {
+test('Pi Markdown 任务只加载当前 Skill 的文档参考，JSON 任务不增加写作提示', async () => {
   const { root, projectDir, definition } = await fixture();
   const prompts = [];
   const common = { runtimeRoot: root, projectDir, definition, taskSkills: ['proof'],
@@ -56,8 +58,37 @@ test('Pi Markdown 任务使用统一文档规范，JSON 任务不增加写作提
   try {
     assert.equal((await runPiWork({ ...common, taskOutputs: ['report/result.md'] })).ok, true);
     assert.equal((await runPiWork({ ...common, taskOutputs: ['report/result.json'] })).ok, true);
-    assert.match(prompts[0], /文档补充规范（专业 Skill 优先）/);
-    assert.doesNotMatch(prompts[1], /文档补充规范/);
+    assert.match(prompts[0], /飞书文档发布补充要求/);
+    assert.match(prompts[0], /校对报告参考/);
+    assert.doesNotMatch(prompts[1], /飞书文档发布补充要求|校对报告参考/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('Pi 条件 Markdown 可加载提示的 Skill 并写提示产物', async () => {
+  const { root, projectDir, definition } = await fixture();
+  try {
+    const skill = path.join(definition.pluginPath, 'skills/optional/SKILL.md');
+    const profile = path.join(definition.pluginPath, 'skills/optional/references/document-profile.md');
+    await mkdir(path.dirname(profile), { recursive: true });
+    await writeFile(skill, '---\nname: optional\ndescription: 可选附录\n---\n写可选附录。');
+    await writeFile(profile, '# 附录参考\n适用产物：report/optional.md。');
+    definition.skills.push('team:optional');
+    definition.skillFiles.push(await realpath(skill), await realpath(profile));
+    definition.skillOutputs.optional = ['report/optional.md'];
+    definition.skillResources.optional = [{ name: 'skills/optional/references/document-profile.md', path: await realpath(profile) }];
+    const result = await runPiWork({ runtimeRoot: root, projectDir, definition, taskSkills: ['proof'], taskOutputs: ['report/result.md'], documentSkills: ['proof', 'optional'], documentOutputs: ['report/result.md', 'report/optional.md'], prompt: '写校对报告和可选附录', env: { MODEL_PI_BASE_URL: 'https://example.com/v1', MODEL_PI_API_KEY: 'test', MODEL_NAME: 'quick' },
+      makeAgent: ({ tools, systemPrompt }) => ({
+        prompt: async () => {
+          assert.match(systemPrompt, /附录参考/);
+          await tools.find(t => t.name === 'load_skill').execute('1', { skill: 'optional' });
+          await tools.find(t => t.name === 'write_project').execute('2', { file: 'report/optional.md', content: '# 可选附录\n已完成' });
+          await assert.rejects(tools.find(t => t.name === 'write_project').execute('3', { file: 'report/other.md', content: '越权' }), /未声明/);
+        },
+        state: { messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: '完成' }] }] },
+      }),
+    });
+    assert.equal(result.ok, true, result.error);
+    assert.match(await readFile(path.join(projectDir, 'report/optional.md'), 'utf8'), /已完成/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -96,6 +127,11 @@ test('app studio declares Pi only for text task breakdown and architecture revie
   const wrong = structuredClone(pack.workflow);
   wrong.nodes.find(n => n.id === 'implement').execution = 'pi';
   assert.throws(() => validateDefinition(pack.manifest, wrong), /Pi 文本任务/);
+  const hinted = structuredClone(pack.workflow), manifest = structuredClone(pack.manifest);
+  hinted.nodes.find(n => n.id === 'tasks').documentHints = { skills: ['architecture'], outputs: ['architecture'] };
+  manifest.skills.find(s => s.id === 'architecture').tools.push('WebSearch');
+  manifest.roles.find(r => r.id === 'architect').tools.push('WebSearch');
+  assert.throws(() => validateDefinition(manifest, hinted), /Pi 文本任务的技能不能要求网络/);
 });
 
 test('stopping a Pi text task never enters the occupied SDK queue', async () => {

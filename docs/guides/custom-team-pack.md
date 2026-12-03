@@ -13,7 +13,7 @@ node scripts/team-pack.mjs validate team-packages/my-team
 
 修改 `manifest.json` 中的 ID、名称、版本、角色、成果和文件清单；在 `agents/` 写职责，`skills/` 写任务方法，`collaboration/workflow.json` 写依赖与关口，workspace 放初始模板。详细字段见[协议](../reference/team-pack-spec.md)。
 
-团队会发布 Markdown 成果时，在角色和 Skill 中写明文档类型、目标读者、专业大纲与来源要求，并按[飞书文档写作与呈现规范](../reference/document-presentation.md)检查标题和正文。过程记录与最终成品分开定义交付物。
+团队会发布 Markdown 成果时，逐一查看负责该产物的 Skill：先用已有的专业模板与参考文档；若 Skill 尚未说明行文脉络、章节内容或风格，先查该文种的一手专业指南或可信开源模板，记录来源、版本与取舍，再补入 Skill。每份 Markdown 产物都需有 `skills/<skill-id>/references/document-profile.md`，写明实际交付路径；Skill 已有完整模板时，该文件只需指向它并说明适配。将参考列入 `manifest.files` 与对应 `manifest.skills[].resources`，将真实路径列入 Skill 的 `outputs`，再更新团队包版本。`validate`、安装和导出会检查这项对应关系。生成时按该 Skill 写作，飞书发布时再按[文档写作与呈现规范](../reference/document-presentation.md)检查标题、正文和版本。过程记录与最终成品分开定义交付物。
 
 ## 安装并试跑
 

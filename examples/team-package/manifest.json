@@ -3,7 +3,7 @@
   "runtime": "feishu-team/1",
   "id": "brief-demo",
   "name": "拾光 · 简报示例团队",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "供作者复制改造的两角色最小团队包。",
   "author": "Feishu AI Team contributors",
   "license": "MIT",
@@ -64,7 +64,7 @@
   "skills": [
     {
       "id": "writer-method",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "path": "skills/writer-method/SKILL.md",
       "description": "撰写或校对简报",
       "inputs": [
@@ -77,11 +77,14 @@
       "tools": [
         "Read",
         "Write"
+      ],
+      "resources": [
+        "skills/writer-method/references/document-profile.md"
       ]
     },
     {
       "id": "reviewer-method",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "path": "skills/reviewer-method/SKILL.md",
       "description": "撰写或校对简报",
       "inputs": [
@@ -94,6 +97,9 @@
       "tools": [
         "Read",
         "Write"
+      ],
+      "resources": [
+        "skills/reviewer-method/references/document-profile.md"
       ]
     }
   ],
@@ -135,6 +141,8 @@
     "collaboration/workflow.json",
     "manifest.json",
     "skills/reviewer-method/SKILL.md",
-    "skills/writer-method/SKILL.md"
+    "skills/reviewer-method/references/document-profile.md",
+    "skills/writer-method/SKILL.md",
+    "skills/writer-method/references/document-profile.md"
   ]
 }
