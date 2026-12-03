@@ -3,7 +3,7 @@
   "runtime": "feishu-team/1",
   "id": "investment-lab",
   "name": "观澜 · TradingAgents 投研团队",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "description": "五角色十六技能，免费公开检索、PDF 阅读和本地可复核计算；实时行情数据库仍按需接入。",
   "author": "TauricResearch; Feishu AI Team contributors",
   "license": "Apache-2.0",
@@ -20,21 +20,37 @@
     "examples/author-mapping.md",
     "manifest.json",
     "skills/company-snapshot/SKILL.md",
+    "skills/company-snapshot/references/document-profile.md",
     "skills/dcf-valuation/SKILL.md",
+    "skills/dcf-valuation/references/document-profile.md",
     "skills/earnings-preview/SKILL.md",
+    "skills/earnings-preview/references/document-profile.md",
     "skills/earnings-review/SKILL.md",
+    "skills/earnings-review/references/document-profile.md",
     "skills/filing-review/SKILL.md",
+    "skills/filing-review/references/document-profile.md",
     "skills/full-analysis/SKILL.md",
+    "skills/full-analysis/references/document-profile.md",
     "skills/macro-outlook/SKILL.md",
+    "skills/macro-outlook/references/document-profile.md",
     "skills/market-brief/SKILL.md",
+    "skills/market-brief/references/document-profile.md",
     "skills/performance-comparison/SKILL.md",
+    "skills/performance-comparison/references/document-profile.md",
     "skills/portfolio-review/SKILL.md",
+    "skills/portfolio-review/references/document-profile.md",
     "skills/relative-valuation/SKILL.md",
+    "skills/relative-valuation/references/document-profile.md",
     "skills/risk-assessment/SKILL.md",
+    "skills/risk-assessment/references/document-profile.md",
     "skills/scenario-analysis/SKILL.md",
+    "skills/scenario-analysis/references/document-profile.md",
     "skills/sector-review/SKILL.md",
+    "skills/sector-review/references/document-profile.md",
     "skills/technical-analysis/SKILL.md",
+    "skills/technical-analysis/references/document-profile.md",
     "skills/thesis-review/SKILL.md",
+    "skills/thesis-review/references/document-profile.md",
     "upstream/agents/equity.md",
     "upstream/agents/macro.md",
     "upstream/agents/quant.md",
@@ -258,7 +274,7 @@
   "skills": [
     {
       "id": "full-analysis",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "path": "skills/full-analysis/SKILL.md",
       "description": "综合研究",
       "inputs": [
@@ -276,11 +292,13 @@
         "WebSearch",
         "Calculate"
       ],
-      "resources": []
+      "resources": [
+        "skills/full-analysis/references/document-profile.md"
+      ]
     },
     {
       "id": "scenario-analysis",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "path": "skills/scenario-analysis/SKILL.md",
       "description": "情景分析",
       "inputs": [
@@ -297,11 +315,13 @@
         "WebSearch",
         "Calculate"
       ],
-      "resources": []
+      "resources": [
+        "skills/scenario-analysis/references/document-profile.md"
+      ]
     },
     {
       "id": "company-snapshot",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "path": "skills/company-snapshot/SKILL.md",
       "description": "公司速览",
       "inputs": [
@@ -318,11 +338,13 @@
         "WebSearch",
         "Calculate"
       ],
-      "resources": []
+      "resources": [
+        "skills/company-snapshot/references/document-profile.md"
+      ]
     },
     {
       "id": "filing-review",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "path": "skills/filing-review/SKILL.md",
       "description": "公告与财报阅读",
       "inputs": [
@@ -339,11 +361,13 @@
         "WebSearch",
         "Calculate"
       ],
-      "resources": []
+      "resources": [
+        "skills/filing-review/references/document-profile.md"
+      ]
     },
     {
       "id": "earnings-preview",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "path": "skills/earnings-preview/SKILL.md",
       "description": "业绩预览",
       "inputs": [
@@ -360,11 +384,13 @@
         "WebSearch",
         "Calculate"
       ],
-      "resources": []
+      "resources": [
+        "skills/earnings-preview/references/document-profile.md"
+      ]
     },
     {
       "id": "earnings-review",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "path": "skills/earnings-review/SKILL.md",
       "description": "业绩复盘",
       "inputs": [
@@ -381,11 +407,13 @@
         "WebSearch",
         "Calculate"
       ],
-      "resources": []
+      "resources": [
+        "skills/earnings-review/references/document-profile.md"
+      ]
     },
     {
       "id": "dcf-valuation",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "path": "skills/dcf-valuation/SKILL.md",
       "description": "现金流估值",
       "inputs": [
@@ -402,11 +430,13 @@
         "WebSearch",
         "Calculate"
       ],
-      "resources": []
+      "resources": [
+        "skills/dcf-valuation/references/document-profile.md"
+      ]
     },
     {
       "id": "relative-valuation",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "path": "skills/relative-valuation/SKILL.md",
       "description": "相对估值",
       "inputs": [
@@ -423,11 +453,13 @@
         "WebSearch",
         "Calculate"
       ],
-      "resources": []
+      "resources": [
+        "skills/relative-valuation/references/document-profile.md"
+      ]
     },
     {
       "id": "macro-outlook",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "path": "skills/macro-outlook/SKILL.md",
       "description": "宏观展望",
       "inputs": [
@@ -444,11 +476,13 @@
         "WebSearch",
         "Calculate"
       ],
-      "resources": []
+      "resources": [
+        "skills/macro-outlook/references/document-profile.md"
+      ]
     },
     {
       "id": "market-brief",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "path": "skills/market-brief/SKILL.md",
       "description": "市场简报",
       "inputs": [
@@ -465,11 +499,13 @@
         "WebSearch",
         "Calculate"
       ],
-      "resources": []
+      "resources": [
+        "skills/market-brief/references/document-profile.md"
+      ]
     },
     {
       "id": "sector-review",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "path": "skills/sector-review/SKILL.md",
       "description": "行业研究",
       "inputs": [
@@ -486,11 +522,13 @@
         "WebSearch",
         "Calculate"
       ],
-      "resources": []
+      "resources": [
+        "skills/sector-review/references/document-profile.md"
+      ]
     },
     {
       "id": "performance-comparison",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "path": "skills/performance-comparison/SKILL.md",
       "description": "表现比较",
       "inputs": [
@@ -507,11 +545,13 @@
         "WebSearch",
         "Calculate"
       ],
-      "resources": []
+      "resources": [
+        "skills/performance-comparison/references/document-profile.md"
+      ]
     },
     {
       "id": "technical-analysis",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "path": "skills/technical-analysis/SKILL.md",
       "description": "技术分析",
       "inputs": [
@@ -528,11 +568,13 @@
         "WebSearch",
         "Calculate"
       ],
-      "resources": []
+      "resources": [
+        "skills/technical-analysis/references/document-profile.md"
+      ]
     },
     {
       "id": "risk-assessment",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "path": "skills/risk-assessment/SKILL.md",
       "description": "风险评估",
       "inputs": [
@@ -549,11 +591,13 @@
         "WebSearch",
         "Calculate"
       ],
-      "resources": []
+      "resources": [
+        "skills/risk-assessment/references/document-profile.md"
+      ]
     },
     {
       "id": "portfolio-review",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "path": "skills/portfolio-review/SKILL.md",
       "description": "组合审查",
       "inputs": [
@@ -570,11 +614,13 @@
         "WebSearch",
         "Calculate"
       ],
-      "resources": []
+      "resources": [
+        "skills/portfolio-review/references/document-profile.md"
+      ]
     },
     {
       "id": "thesis-review",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "path": "skills/thesis-review/SKILL.md",
       "description": "反方审查",
       "inputs": [
@@ -591,7 +637,9 @@
         "WebSearch",
         "Calculate"
       ],
-      "resources": []
+      "resources": [
+        "skills/thesis-review/references/document-profile.md"
+      ]
     }
   ],
   "workspace": {

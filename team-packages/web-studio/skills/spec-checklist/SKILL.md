@@ -6,6 +6,7 @@ description: 刚写完或改完 docs/prd.md、发给用户确认之前使用：�
 # 需求质量自查
 
 改编自 [github/spec-kit](https://github.com/github/spec-kit) 的 specify 内置质量清单与 checklist 命令（MIT 许可证，Copyright GitHub, Inc.）。
+本任务的文档脉络与来源取舍见 [质量清单写作参考](references/document-profile.md)；`CHK001`～`CHK014` 的判定仍以本技能为准。
 
 清单是"需求的单元测试"：检查的是 PRD 写得好不好（完整、清楚、一致、可度量），不是检查网页做得对不对。
 

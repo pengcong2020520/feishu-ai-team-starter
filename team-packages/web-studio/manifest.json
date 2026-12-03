@@ -3,7 +3,7 @@
   "runtime": "feishu-team/1",
   "id": "web-studio",
   "name": "筑页 · 网页团队",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "产品、设计、开发协作，保留已验证的网页制作流程。",
   "author": "Feishu AI Team contributors",
   "license": "MIT; upstream notices apply",
@@ -120,37 +120,41 @@
     },
     {
       "id": "prd-spec",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "path": "skills/prd-spec/SKILL.md",
       "description": "prd-spec",
       "inputs": [
         "本项目规格及用户意见"
       ],
       "outputs": [
-        "技能原文定义的文件"
+        "docs/prd.md"
       ],
       "tools": [
         "Read",
         "Write"
       ],
-      "resources": []
+      "resources": [
+        "skills/prd-spec/references/document-profile.md"
+      ]
     },
     {
       "id": "spec-checklist",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "path": "skills/spec-checklist/SKILL.md",
       "description": "spec-checklist",
       "inputs": [
         "本项目规格及用户意见"
       ],
       "outputs": [
-        "技能原文定义的文件"
+        "docs/checklist.md"
       ],
       "tools": [
         "Read",
         "Write"
       ],
-      "resources": []
+      "resources": [
+        "skills/spec-checklist/references/document-profile.md"
+      ]
     },
     {
       "id": "lofi-wireframe",
@@ -340,7 +344,9 @@
     "skills/frontend-design/SKILL.md",
     "skills/lofi-wireframe/SKILL.md",
     "skills/prd-spec/SKILL.md",
+    "skills/prd-spec/references/document-profile.md",
     "skills/spec-checklist/SKILL.md",
+    "skills/spec-checklist/references/document-profile.md",
     "skills/theme-pick/SKILL.md"
   ]
 }

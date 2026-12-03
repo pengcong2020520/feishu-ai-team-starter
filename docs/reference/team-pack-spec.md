@@ -21,6 +21,7 @@ Newtype 是独立来源适配包。安装器固定到 `newtype-01/newtype-codex@
 manifest.json
 agents/<角色>.md
 skills/<技能>/SKILL.md
+skills/<技能>/references/document-profile.md  # Markdown 交付物需要独立写作依据时使用
 collaboration/SKILL.md
 collaboration/workflow.json
 knowledge/<主题>.md         # 可选团队公共知识，逐页声明
@@ -75,7 +76,7 @@ plan 的任务目录也是 task 定义，增加 id/name/after。目录中的 aft
 
 最终 Markdown 产出后，平台检查重复段落、占位和实际内容，并由原角色最多修正两轮；失败会停下。这是内容检查，不会替代流程批准，也不改变专业 Skill 的原有文档结构。档案从真实讨论、任务与确认记录提炼摘要和标签，保留每个节点的原始依据。
 
-所有包的 Markdown 成果发布到飞书时遵循[飞书文档写作与呈现规范](document-presentation.md)：明确读者和用途，用正文主标题命名，只发布当前正文版本。包作者应在角色或 Skill 中写明文档类型与专业结构；平台的通用格式检查不会代替该专业契约。
+所有包的 Markdown 成果发布到飞书时遵循[飞书文档写作与呈现规范](document-presentation.md)：用正文主标题命名，只发布当前正文版本。各交付物先由任务 Skill 的正文和参考资源确定类型、读者、专业大纲、每节内容、语气与来源；缺少依据时，作者查证适用的专业指南或可信开源模板，记录出处与取舍，再写入 Skill。每份 Markdown 产物均需由对应 Skill 的 `outputs` 写出实际路径，并在 `skills/<skill-id>/references/document-profile.md` 标明该路径的写法；参考文件同时列入 `manifest.files` 与对应 `manifest.skills[].resources`。新包的 `validate`、安装和导出会检查对应关系；旧安装包继续按锁定版本读取。条件性文档可在节点的 `documentHints` 声明候选 Skill 与产物，仅供写作参考，不改变必交产物和工作流。平台不会每轮联网查模板，通用格式检查也不代替专业契约。
 
 ## 安装、分享与更新
 

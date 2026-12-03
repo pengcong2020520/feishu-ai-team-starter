@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, writeFile, mkdir, cp, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { loadPackage, installPackage, exportPackage, lockedPackage, latestPackages } from '../src/packages/store.mjs';
+import { loadPackage, validateDocumentProfiles, installPackage, exportPackage, lockedPackage, latestPackages } from '../src/packages/store.mjs';
 import { createProjectState } from '../src/packages/project-state.mjs';
 import { validateDefinition, validatePlan } from '../src/packages/schema.mjs';
 import { createPackageEngine, isFinalDocument } from '../src/packages/engine.mjs';
@@ -23,6 +23,64 @@ import { createDirectory } from '../src/projects/directory.mjs';
 
 const stats = { turns: 1, durationMs: 1, inputTokens: 1, outputTokens: 1 };
 const fixture = async fn => { const root = await mkdtemp(path.join(os.tmpdir(), 'team-package-test-')); try { return await fn(root); } finally { await rm(root, { recursive: true, force: true }); } };
+function assertTaskDocumentProfiles(pack) {
+  const tasks = pack.workflow.nodes.flatMap(node => node.type === 'plan' ? node.tasks : node.type === 'task' ? [node] : []);
+  for (const task of tasks) for (const id of [...task.outputs, ...(task.documentHints?.outputs || [])]) {
+    const artifact = pack.manifest.artifacts.find(item => item.id === id);
+    if (artifact?.format !== 'markdown') continue;
+    const skills = task.documentHints?.outputs.includes(id) ? task.documentHints.skills : task.skills;
+    const profiles = skills.flatMap(skillId => pack.manifest.skills.find(skill => skill.id === skillId)?.resources || [])
+      .filter(file => file.endsWith('/references/document-profile.md'));
+    assert.ok(profiles.length, `${pack.manifest.id}: ${task.id} 缺少 ${artifact.path} 的 Skill 写作参考`);
+    assert.ok(profiles.some(file => pack.files.get(file)?.toString().includes(artifact.path)), `${pack.manifest.id}: ${artifact.path} 未出现在专属参考中`);
+  }
+}
+test('当前内置团队包的 Markdown 交付逐项引用自己的 Skill 写作参考', async () => {
+  for (const id of ['web-studio', 'app-studio', 'investment-lab'])
+    assertTaskDocumentProfiles(await loadPackage(`team-packages/${id}`));
+});
+test('新安装和分享拒绝缺少专属写作参考的包，旧包仍可只读加载', () => fixture(async root => {
+  const source = path.join(root, 'old-source');
+  await cp('examples/team-package', source, { recursive: true });
+  const file = path.join(source, 'manifest.json');
+  const manifest = JSON.parse(await readFile(file, 'utf8'));
+  manifest.skills.find(skill => skill.id === 'writer-method').resources = [];
+  await writeFile(file, JSON.stringify(manifest));
+  const old = await loadPackage(source);
+  assert.throws(() => validateDocumentProfiles(old), /drafts\/brief\.md.*写作参考/);
+  await assert.rejects(installPackage(source, root), /drafts\/brief\.md.*写作参考/);
+  await assert.rejects(exportPackage(source, path.join(root, 'share.team.json')), /drafts\/brief\.md.*写作参考/);
+}));
+test('安装时拒绝空白或超过运行时上限的文档写作参考', () => fixture(async root => {
+  const source = path.join(root, 'bad-profile');
+  await cp('examples/team-package', source, { recursive: true });
+  const profile = path.join(source, 'skills/writer-method/references/document-profile.md');
+  for (const content of ['  \n', `${'正文'.repeat(4001)}\n`]) {
+    await writeFile(profile, content);
+    await assert.rejects(installPackage(source, root), /文档写作参考必须为 1～8000 字符/);
+  }
+}));
+test('必交和条件 Markdown 同处一个节点时，两种 Skill 写作参考都传给角色', () => fixture(async root => {
+  const source = path.join(root, 'web-source');
+  await cp('team-packages/web-studio', source, { recursive: true });
+  const file = path.join(source, 'collaboration/workflow.json');
+  const workflow = JSON.parse(await readFile(file, 'utf8'));
+  const clarify = workflow.nodes.find(node => node.id === 'clarifying');
+  clarify.skills = ['prd-spec'];
+  clarify.outputs = ['prd'];
+  clarify.documentHints = { skills: ['spec-checklist'], outputs: ['checklist'] };
+  await writeFile(file, JSON.stringify(workflow));
+  const lock = await installPackage(source, root), calls = [];
+  const engine = createPackageEngine({ root, agent: async args => {
+    if (args.mode === 'work') calls.push(args);
+    return { ok: false, error: '测试到此停止', stats };
+  } });
+  const project = await engine.create({ package: lock, text: '验证文档参考选择' });
+  await engine.waitForIdle(project.id);
+  assert.deepEqual(calls[0].documentSkills, ['prd-spec', 'spec-checklist']);
+  assert.deepEqual(calls[0].documentOutputs, ['docs/prd.md', 'docs/checklist.md']);
+  assert.deepEqual(calls[0].taskOutputs, ['docs/prd.md']);
+}));
 test('最终飞书文档按声明的交付物识别，不依赖 report 目录', async () => {
   const pack = await loadPackage('team-packages/web-studio');
   assert.equal(isFinalDocument(pack, { artifactId: 'site' }), true);
@@ -363,6 +421,9 @@ test('SDK 团队角色读写、Skill、网络能力与结构化输出按声明�
 test('Newtype 安装适配器保留八角色、上游声明与最小编辑路由，未运行宿主安装器', () => fixture(async root => {
   const fetchImpl=async url=>({ok:true,text:async()=>url.endsWith('plugin.json')?JSON.stringify({license:'SUL-1.0',version:'0.2.2'}):url.endsWith('.toml')?'developer_instructions = """Read the assigned source, then perform your role."""':'upstream source'});
   const lock=await installNewtype(root,fetchImpl),p=await lockedPackage(root,lock);assert.equal(p.manifest.roles.length,8);assert.equal(p.manifest.license,'SUL-1.0');
+  assert.equal(p.manifest.version,'1.0.2');
+  assertTaskDocumentProfiles(p);
+  for(const role of p.manifest.roles)assert.ok(p.manifest.skills.find(skill=>skill.id===role.id+'-method').resources.some(file=>p.files.has(file)),role.id);
   const plan=p.workflow.nodes[0];assert.deepEqual(validatePlan(plan,{rationale:'只改已有稿',tasks:[{id:'edit',after:[]},{id:'synthesis',after:['edit']}]},p.manifest).tasks.map(t=>t.id),['edit','synthesis']);
   assert.ok(p.files.has('upstream/chief.toml'));assert.match(p.files.get('THIRD_PARTY_NOTICES.md').toString(),/未提供 LICENSE/);
 }));
@@ -476,6 +537,7 @@ test('标准网页包完整澄清、设计、开发、走查、验收与打回�
   if(args.outputSchema?.properties?.artifacts) return fakeDelivery(args);
     for(const s of args.definition.skills)args.onProgress?.({tool:'Skill',file:s,status:'succeeded'});stages.push(args.role);
     if(args.role==='product'){
+      if(!args.taskOutputs.length){assert.deepEqual(args.documentSkills,['prd-spec','spec-checklist']);assert.deepEqual(args.documentOutputs,['docs/prd.md','docs/checklist.md']);}
       if(!args.resume)await put(args.projectDir,'docs/questions.json',{round:1,why:'确认报名方式',questions:[{id:'q1',question:'是否报名',matters:'字段',options:['是','否'],recommended:0,reason:'按目标'}]});
       else{
         await put(args.projectDir,'docs/prd.md',['# 模拟报名页','## 产品概述','## 目标用户与场景','## 用户故事','假如打开页面，当提交报名，那么看到成功。','## 页面与状态','default','## 边界情况','## 功能需求','FR-001 报名','## 成功标准','SC-001 成功','## 假设','## 本期不做'].join('\n'));
@@ -497,6 +559,20 @@ test('标准网页包完整澄清、设计、开发、走查、验收与打回�
   await press(engine,p,'confirm');p=await engine.waitForIdle(p.id);assert.equal(p.stage,'accept');
   await press(engine,p,'reject',{feedback:'调整报名提示'});p=await engine.waitForIdle(p.id);assert.equal(p.stage,'accept');assert.deepEqual(stages.slice(-2),['developer','designer']);
   await press(engine,p,'confirm');assert.equal((await engine.waitForIdle(p.id)).stage,'done');
+}));
+
+test('筑页写出条件 PRD 时必须加载对应的全部 Skill', () => fixture(async root => {
+  const lock = await installPackage('team-packages/web-studio', root);
+  const engine = createPackageEngine({ root, recorder: createRecorder(root), agent: async args => {
+    await put(args.projectDir, 'docs/prd.md', ['# 模拟报名页', '## 产品概述', '## 目标用户与场景', '## 用户故事', '假如打开页面，当提交报名，那么看到成功。', '## 页面与状态', 'default', '## 边界情况', '## 功能需求', 'FR-001 报名', '## 成功标准', 'SC-001 成功', '## 假设', '## 本期不做'].join('\n'));
+    await put(args.projectDir, 'docs/outline.json', { title: '模拟报名页', blocks: [{ name: '首页', content: '报名' }], states: [{ id: 'default', name: '默认', desc: '填写' }] });
+    await put(args.projectDir, 'docs/checklist.md', '# 需求检查清单\n\n' + Array.from({ length: 14 }, (_, i) => `- [x] CHK${String(i + 1).padStart(3, '0')} 已检查`).join('\n'));
+    args.onProgress?.({ tool: 'Skill', file: 'team:prd-spec', status: 'succeeded' });
+    return { ok: true, text: '完成', stats };
+  } });
+  const project = await engine.create({ package: lock, text: '报名页' });
+  const current = await engine.waitForIdle(project.id);
+  assert.match(current.error, /条件文档 docs\/checklist.md 的写作技能未加载成功：spec-checklist/);
 }));
 
 test('新团队入口由发起人确认后建群，并按项目切分建项前讨论', () => fixture(async root => {

@@ -6,6 +6,7 @@ description: 需求已经澄清清楚、要写出完整 PRD（页面状态、流
 # 单页网页的 PRD
 
 改编自 learn-codex-harness 的 prd-spec；章节源自 [github/spec-kit 的 spec-template](https://github.com/github/spec-kit/blob/main/templates/spec-template.md)，MIT 许可证，Copyright GitHub, Inc.
+本任务的文档脉络、读者与来源取舍见 [PRD 写作参考](references/document-profile.md)；下列九节与交付契约保持优先。
 
 输出 docs/prd.md，第一行写 `# <网页名称>`，第二行注明"章节改编自 github/spec-kit spec-template（MIT）"。
 
