@@ -26,7 +26,7 @@ const task = {
   documentHints: z.object({ skills: list(identifier), outputs: list(identifier) }).strict().optional(),
   execution: z.enum(['sdk', 'pi']).default('sdk'),
   timeoutMinutes: z.number().int().min(1).max(30).default(10), freshSession: z.boolean().default(false),
-  validator: z.enum(['files', 'web-clarify', 'web-prd', 'web-design', 'web-site', 'web-walkthrough', 'app-verification', 'app-deployment']).default('files'),
+  validator: z.enum(['files', 'web-clarify', 'web-prd', 'web-design', 'web-site', 'web-walkthrough', 'app-verification', 'app-deployment', 'growth-blueprint', 'growth-qc', 'growth-variants', 'growth-diagnosis']).default('files'),
 };
 const catalogueTask = z.object({ id: identifier, name: text, ...task, after: list(identifier).default([]) }).strict();
 export const workflowSchema = z.object({

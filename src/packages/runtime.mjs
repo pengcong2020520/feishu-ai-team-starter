@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { safeFile, inside } from './store.mjs';
 import { teamPages } from '../knowledge/wiki.mjs';
 import { validatePrd, validateQuestions, validateDesign, validateSite, validateWalkthrough } from '../flow/validate.mjs';
+import { growthValidators } from './growth-validators.mjs';
 
 export async function roleDefinition(pack, roleId, root) {
   const role = pack.manifest.roles.find(r => r.id === roleId); if (!role) throw Error('团队包中没有这个角色');
@@ -56,6 +57,12 @@ export async function validateOutputs(pack, node, directory, round = 1, { skipPl
   }
   const validator = { 'web-prd': validatePrd, 'web-design': validateDesign, 'web-site': validateSite, 'web-walkthrough': validateWalkthrough }[node.validator];
   if (validator) { const result = await validator(directory); if (!result.ok) throw Error(result.errors.join('；')); }
+  const growth = growthValidators[node.validator];
+  if (growth) {
+    const outputPaths = (node.outputs || []).map(id => pack.manifest.artifacts.find(item => item.id === id)?.path).filter(Boolean);
+    const result = await growth(directory, { outputPaths });
+    if (!result.ok) throw Error(result.errors.join('；'));
+  }
   return 'next';
 }
 export async function readArtifact(pack, directory, id) {
