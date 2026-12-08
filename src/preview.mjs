@@ -1,23 +1,110 @@
 import { legacyArchiveService, legacyArchiveHttp } from './workbench/archives.mjs';
 import { teamLabHttp } from './admin/team-lab-page.mjs';
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { walkthroughPage } from './walkthrough-page.mjs';
 import { roles } from './agents/roles.mjs';
-import { listPackages } from './packages/store.mjs';
+import { inside, listPackages, lockedPackage, safeFile } from './packages/store.mjs';
 import { packageHttp } from './packages/http.mjs';
 import { messagePage } from './workbench/history.mjs';
 
 const headers = model => ({ 'Content-Security-Policy': model ? "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; form-action 'none'; connect-src 'none'" : "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self' http://127.0.0.1:*; img-src 'self' data: blob:", 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
 const send = (res, status, body, model = false, type = 'text/html; charset=utf-8') => { res.writeHead(status, { ...headers(model), 'Content-Type': type }); res.end(body); };
 const valid = id => /^[a-zA-Z0-9-]{1,80}$/.test(id);
+const artifactIdOk = id => /^[a-z][a-z0-9-]{0,63}$/.test(id) && !['constructor', 'prototype', '__proto__'].includes(id);
+const previewStatus = (status, message) => Object.assign(Error(message), { status });
+const unsafePreviewPath = value => value.includes('\\') || value.includes('..') || /%(?:2e|2f|5c|00)/i.test(value);
+// Public path for one locked HTML artifact on the untrusted model origin.
+export const packageArtifactPreviewPath = (projectId, artifactId) => {
+  if (!valid(projectId) || !artifactIdOk(artifactId)) throw Error('预览地址无效');
+  return `/p/${projectId}/artifact/${artifactId}`;
+};
 export const adminRequestAllowed = (via, header, token) => via !== 'admin' || Boolean(token && header === token);
+
+const parseArtifactRoute = value => {
+  const match = /^\/p\/([^/]*)\/artifact(?:\/([^/]*))?\/?$/.exec(value);
+  return match ? { projectId: match[1], artifactId: match[2] ?? '' } : null;
+};
+function modelArtifactTarget(req) {
+  let pathname = '/';
+  try { pathname = new URL(req.url || '/', 'http://localhost').pathname; } catch { return { status: 400, body: '标识无效' }; }
+  const rawPath = (req.url || '/').split('?')[0];
+  const rawRoute = parseArtifactRoute(rawPath);
+  const pathRoute = parseArtifactRoute(pathname);
+  const prefixed = /^\/p\/[^/]*\/artifact(?:\/|$)/.test(rawPath) || /^\/p\/[^/]*\/artifact(?:\/|$)/.test(pathname);
+  if (!rawRoute && !pathRoute && !prefixed) return null;
+  if (req.method !== 'GET') return { status: 404, body: '未找到' };
+  if (!rawRoute || !pathRoute || unsafePreviewPath(rawPath) || unsafePreviewPath(pathname) || rawRoute.projectId !== pathRoute.projectId || rawRoute.artifactId !== pathRoute.artifactId) return { status: 400, body: '标识无效' };
+  return pathRoute;
+}
+async function projectWorkspace(root, projectId) {
+  const rootReal = await realpath(root);
+  const workspace = path.join(root, 'workspace');
+  let workspaceStat;
+  try { workspaceStat = await lstat(workspace); }
+  catch (error) { if (error.code === 'ENOENT') throw previewStatus(404, '未找到'); throw error; }
+  if (workspaceStat.isSymbolicLink() || !workspaceStat.isDirectory()) throw previewStatus(403, '不允许预览该产物');
+  const workspaceReal = await realpath(workspace);
+  if (!inside(rootReal, workspaceReal)) throw previewStatus(403, '不允许预览该产物');
+  const project = path.join(workspace, projectId);
+  let stat;
+  try { stat = await lstat(project); }
+  catch (error) { if (error.code === 'ENOENT') throw previewStatus(404, '未找到'); throw error; }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) throw previewStatus(403, '不允许预览该产物');
+  const projectReal = await realpath(project);
+  if (!inside(workspaceReal, projectReal)) throw previewStatus(403, '不允许预览该产物');
+  return projectReal;
+}
+async function projectPackageLock(root, flow, projectId) {
+  if (typeof flow?.packages?.get === 'function') {
+    const project = await flow.packages.get(projectId);
+    if (!project?.package?.id) throw previewStatus(404, '未找到');
+    return project.package;
+  }
+  const dir = await projectWorkspace(root, projectId);
+  try { return JSON.parse(await readFile(await safeFile(dir, 'context/package-lock.json'), 'utf8')); }
+  catch (error) {
+    if (error.status) throw error;
+    if (String(error.message).includes('软链接') || String(error.message).includes('越界')) throw previewStatus(403, '不允许预览该产物');
+    throw previewStatus(404, '未找到');
+  }
+}
+async function readPackageHtml(root, flow, projectId, artifactId) {
+  if (!valid(projectId) || !artifactIdOk(artifactId)) throw previewStatus(400, '标识无效');
+  const lock = await projectPackageLock(root, flow, projectId);
+  let pack;
+  try { pack = await lockedPackage(root, { id: lock.id, version: lock.version, hash: lock.hash }); }
+  catch { throw previewStatus(404, '未找到'); }
+  const artifact = pack.manifest.artifacts.find(item => item.id === artifactId);
+  if (!artifact) throw previewStatus(404, '未找到');
+  if (artifact.format !== 'html' || !artifact.path.endsWith('.html')) throw previewStatus(403, '不允许预览该产物');
+  const dir = await projectWorkspace(root, projectId);
+  try {
+    const file = await safeFile(dir, artifact.path);
+    const info = await lstat(file);
+    if (info.isSymbolicLink() || !info.isFile() || info.size > 5 * 1024 * 1024) throw previewStatus(403, '不允许预览该产物');
+    return await readFile(file);
+  } catch (error) {
+    if (error.status) throw error;
+    if (error.code === 'ENOENT') throw previewStatus(404, '未找到');
+    throw previewStatus(403, '不允许预览该产物');
+  }
+}
 
 export async function startPreview({ root = process.cwd(), assetsRoot = root, host = '127.0.0.1', modelPort = 4871, workbenchPort = 4870, previewBase = `http://127.0.0.1:${modelPort}`, flow, feishu, recorder } = {}) {
   const legacyArchives = flow && legacyArchiveService({ root, assetsRoot, flow, recorder, previewBase });
   const model = http.createServer(async (req, res) => {
+    const artifact = modelArtifactTarget(req);
+    if (artifact?.status) return send(res, artifact.status, artifact.body, true, 'text/plain; charset=utf-8');
+    if (artifact) {
+      try { return send(res, 200, await readPackageHtml(root, flow, artifact.projectId, artifact.artifactId), true); }
+      catch (error) {
+        const status = Number.isInteger(error.status) && error.status >= 400 && error.status < 600 ? error.status : 500;
+        return send(res, status, status === 500 ? '预览失败' : error.message, true, 'text/plain; charset=utf-8');
+      }
+    }
     const match = /^\/p\/([^/]+)\/(wireframe|site)$/.exec(new URL(req.url, 'http://localhost').pathname);
     if (req.method !== 'GET' || !match || !valid(match[1])) return send(res, 404, '未找到', true, 'text/plain; charset=utf-8');
     try { send(res, 200, await readFile(path.join(root, 'workspace', match[1], match[2] === 'site' ? 'site/index.html' : 'design/wireframe.html'), 'utf8'), true); }
