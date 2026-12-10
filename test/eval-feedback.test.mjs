@@ -167,6 +167,25 @@ test('appendEvalFeedback writes atomically with 0o600 permissions and handles co
   });
 });
 
+test('approval feedback uses checkpointId to deduplicate concurrent and crash-retry appends', async () => {
+  await withTempDir(async dir => {
+    const entry = {
+      projectId: 'proj-01', packageId: 'growth-ops', stage: 'scale-budget',
+      kind: 'approval-modify', checkpointId: 'checkpoint-01', approvalId: 'approval-01',
+      riskLevel: 'L3', before: { daily_budget: 100 }, after: { daily_budget: 500 },
+      reason: '先试点', actor: '负责人', source: 'feishu-card',
+    };
+    const concurrent = await Promise.all(Array.from({ length: 5 }, () => appendEvalFeedback(dir, entry)));
+    assert.equal(new Set(concurrent.map(row => row.id)).size, 1);
+    const retry = await appendEvalFeedback(dir, entry);
+    assert.equal(retry.id, concurrent[0].id);
+    assert.equal((await readEvalFeedback(dir)).length, 1);
+    await assert.rejects(appendEvalFeedback(dir, { ...entry, kind: 'approval-approve' }), /已有不同决定/);
+    await assert.rejects(appendEvalFeedback(dir, { ...entry, after: { daily_budget: 700 } }), /已有不同决定/);
+    assert.equal((await readEvalFeedback(dir)).length, 1);
+  });
+});
+
 test('readEvalFeedback returns [] if missing, ignores blank/malformed lines, and filters cleanly', async () => {
   await withTempDir(async (dir) => {
     assert.deepEqual(await readEvalFeedback(dir), []);

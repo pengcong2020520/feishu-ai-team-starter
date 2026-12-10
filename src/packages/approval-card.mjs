@@ -172,6 +172,58 @@ function findPrimaryEditableItem(paramDiff) {
   );
 }
 
+const validField = value => typeof value === 'string' && value.trim() === value &&
+  value.length > 0 && !['__proto__', 'prototype', 'constructor'].includes(value);
+
+export function validateApprovalParamDiff(paramDiff) {
+  const isArray = Array.isArray(paramDiff);
+  const items = isArray ? paramDiff : [paramDiff];
+  if (!items.length || items.some(item => !item || typeof item !== 'object' || Array.isArray(item)))
+    throw Error('审批参数变更必须是非空对象或对象数组');
+  const fields = new Set();
+  for (const [index, item] of items.entries()) {
+    if (item.editable !== undefined && typeof item.editable !== 'boolean')
+      throw Error(`审批参数第 ${index + 1} 项的 editable 必须是布尔值`);
+    if ((isArray || item.field !== undefined) && !validField(item.field))
+      throw Error(`审批参数第 ${index + 1} 项缺少有效 field`);
+    if (item.field) {
+      if (fields.has(item.field)) throw Error(`审批参数 field 重复：${item.field}`);
+      fields.add(item.field);
+    }
+    if (item.after === undefined || Array.isArray(item.after))
+      throw Error(`审批参数第 ${index + 1} 项缺少有效 after`);
+    for (const bound of ['min', 'max'])
+      if (item[bound] !== undefined &&
+          (typeof item[bound] !== 'number' || !Number.isFinite(item[bound])))
+        throw Error(`审批参数第 ${index + 1} 项的 ${bound} 必须是有限数字`);
+    if (item.min !== undefined && item.max !== undefined && item.min > item.max)
+      throw Error(`审批参数第 ${index + 1} 项的 min 不能大于 max`);
+  }
+  let primary;
+  if (isArray) {
+    const editable = items.filter(item => item.editable === true);
+    if (editable.length > 1 || (items.length > 1 && editable.length !== 1) ||
+        (items.length === 1 && items[0].editable === false))
+      throw Error('审批参数数组必须有唯一可修改的目标 field');
+    primary = editable[0] || items[0];
+  } else {
+    primary = items[0];
+    if (primary.editable === false) throw Error('审批参数必须有可修改的目标 field');
+  }
+  let targetField = primary.field;
+  if (!targetField) {
+    const after = primary.after;
+    if (!after || typeof after !== 'object' || Array.isArray(after) ||
+        Object.keys(after).length !== 1 || !validField(Object.keys(after)[0]))
+      throw Error('审批参数缺少可确定的目标 field');
+    targetField = Object.keys(after)[0];
+  }
+  if (primary.after && typeof primary.after === 'object' && !Array.isArray(primary.after) &&
+      !Object.hasOwn(primary.after, targetField))
+    throw Error(`审批参数 after 未包含目标 field：${targetField}`);
+  return { primary, targetField, isArray };
+}
+
 function buildModifyPlaceholder(primary) {
   if (!primary) return '改参执行（输入修改后的目标参数值）';
   const unit = primary.unit ? String(primary.unit) : '';
@@ -281,6 +333,8 @@ export function buildApprovalCard(spec = {}) {
       checkpointId,
       riskLevel,
       expiresAt,
+      ...(spec.stage ? { stage: String(spec.stage) } : {}),
+      ...(spec.cardId ? { cardId: String(spec.cardId) } : {}),
     });
 
     bodyElements.push({ tag: 'hr' });
@@ -447,15 +501,6 @@ function extractBeforeAfter(paramDiff) {
   };
 }
 
-function resolveTargetField(primary, confirmAfter) {
-  if (primary?.field) return primary.field;
-  if (confirmAfter && typeof confirmAfter === 'object' && !Array.isArray(confirmAfter)) {
-    const keys = Object.keys(confirmAfter);
-    if (keys.length === 1) return keys[0];
-  }
-  return 'value';
-}
-
 function getBaselineValue(primary, targetField) {
   if (!primary) return undefined;
   if (primary.after !== undefined && primary.after !== null) {
@@ -480,7 +525,7 @@ export function parseApprovalAction({
   now = Date.now(),
 } = {}) {
   const nowMs = resolveNowMs(now);
-  const expiresAt = value?.expiresAt ?? cardSpec?.expiresAt;
+  const expiresAt = cardSpec?.expiresAt ?? value?.expiresAt;
 
   if (expiresAt !== undefined && expiresAt !== null && expiresAt !== '') {
     const expiresMs = Date.parse(String(expiresAt));
@@ -568,9 +613,15 @@ export function parseApprovalAction({
     riskLevel,
   };
 
-  const { before, after: confirmAfter, primary, isArray } = extractBeforeAfter(
+  let validatedDiff;
+  try { validatedDiff = validateApprovalParamDiff(cardSpec?.paramDiff); }
+  catch (error) {
+    return { ok: false, expired: false, code: 'INVALID_PARAM_DIFF', message: error.message };
+  }
+  const { before, after: confirmAfter, isArray } = extractBeforeAfter(
     cardSpec?.paramDiff,
   );
+  const { primary, targetField } = validatedDiff;
   const note = String(
     formValue?.feedback_note ?? formValue?.feedbackNote ?? '',
   ).trim();
@@ -600,7 +651,6 @@ export function parseApprovalAction({
       };
     }
 
-    const targetField = resolveTargetField(primary, confirmAfter);
     const baseline = getBaselineValue(primary, targetField);
     const hasBounds = primary?.min !== undefined || primary?.max !== undefined;
     const expectNumeric =

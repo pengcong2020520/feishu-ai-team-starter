@@ -58,13 +58,15 @@ workflow 具有 entry、coordinator、relations、nodes、maxSteps（默认 80�
 | 节点 | 声明与执行 |
 | --- | --- |
 | task | role、skills（本步必须调用）、prompt、outputs、next；可选 timeoutMinutes、freshSession、validator、questions 分支及 route |
-| gate | role、approval、next、可选 reject；questions=true 使用网页澄清表单。`release=true` 是发布前真人关口，自动审核模式也不得跳过 |
+| gate | role、approval、next、可选 reject；`questions=true` 使用澄清表单。可声明 `approvalArtifact`、`riskLevel`、`expiresHours` 生成结构化审批卡；`release=true` 是人工关口，自动审核模式也不得跳过 |
 | plan | 规划角色 role、skills、prompt、可选任务 tasks、required、final、next；只读项目资料并加载技能，不开放写入或研究 MCP，Agent 返回 `{rationale,tasks:[{id,after,brief?}]}`；正式任务按验证后的依赖执行 |
 | done | 结束。所有节点都必须可到达结束节点 |
 
 task 可声明 `route: {artifact, field, cases: {ready: "下一节点", revise: "修改节点"}}`，从本步已声明的 JSON 产物读取枚举结果；未知值即停，不执行任意表达式。
 
-prompt 可使用 `{{demand}}`、`{{feedback}}`、`{{round}}`。task 的输出按清单检查文件、长度、JSON 字段；网页包额外复用已有网页交付校验器。内置 validator 为 files、web-clarify、web-prd、web-design、web-site、web-walkthrough、app-verification、app-deployment。应用校验器只认平台 Docker 运行 SQLite 迁移和 Node 测试的回执；部署节点需要直属的 `release=true` 关口。第三方不可注入任意可执行校验代码。
+结构化审批关口的 `approvalArtifact` 指向 `manifest.artifacts` 中已声明的 JSON 产物，且须声明 `reject` 去向，不能同时使用 `questions=true`。JSON 可提供 `title`、`triggerEvidence`、`paramDiff`、`impactScope`、`stopLossRule`、`rollbackPlan`；平台从项目工作区安全读取，按这些字段生成飞书 2.0 审批卡。`riskLevel` 为 L0、L1、L2、L3，未填时卡片按 L1 展示；L3 必须同时设置 `release: true`，不能由自动审核推进。`expiresHours` 为 1～168，未填时 12 小时。审批人可批准、在 `paramDiff` 约束内改参，或选择原因驳回；过期卡结单后可从工作台重新生成。工作区中已生成的声明式 HTML 产物会显示独立预览链接，默认使用模型预览端口 4871，与工作台页面分源。
+
+prompt 可使用 `{{demand}}`、`{{feedback}}`、`{{round}}`。task 的输出按清单检查文件、长度、JSON 字段；网页包额外复用已有网页交付校验器。内置 validator 为 files、web-clarify、web-prd、web-design、web-site、web-walkthrough、app-verification、app-deployment、growth-blueprint、growth-qc、growth-variants、growth-diagnosis。应用校验器只认平台 Docker 运行 SQLite 迁移和 Node 测试的回执；部署节点需要直属的 `release=true` 关口。第三方不可注入任意可执行校验代码。
 
 plan 的任务目录也是 task 定义，增加 id/name/after。目录中的 after 表示“如果对方被选中，本任务必须等待对方”；required 指定不可省略任务；final 必须等待全部选中任务。验证未知任务、环、缺失依赖与必做任务后才执行。没有依赖的任务可并行，但不能共用角色会话或重叠写目录，整套服务仍共享 AGENT_CONCURRENCY。
 
@@ -129,7 +131,7 @@ node scripts/team-pack.mjs bots newtype-editorial
 
 平台将成功的 `read_url` 与 `search` 结果写入当前项目的 `context/source-ledger.jsonl`，保存 `sourceId`、角色、类型、URL 或查询、抓取时间、正文摘要及缓存路径；缓存文本在 `context/sources/`。抓取时间不等于资料发布日期，搜索摘要不等于阅读全文。角色可读缓存并引用 sourceId，不能写这个目录。
 
-关口操作记入 `context/approvals.json`，含阶段、动作、时间、actor、source、修改意见。`local` 代表本机入口，`admin` 代表管理员代办；两者均不证明真人已阅读。自动回测应明确标记 `automated-test`，不冒充人工验收。工作台详情的“来源与确认记录”读取 `/api/packages/evidence?projectId=...`，不从模型自述推断审阅状态。
+关口操作记入 `context/approvals.json`，含阶段、动作、时间、actor、source、修改意见。结构化审批同时记录审批编号、风险等级、修改前后参数和原因；改参的最终决定写入 `context/last-approval-decision.json` 供后续任务读取，批准、改参、驳回和过期事件写入 `data/eval-feedback.jsonl`。`local` 代表本机入口，`admin` 代表管理员代办；两者均不证明真人已阅读。自动回测应明确标记 `automated-test`，不冒充人工验收。工作台详情的“来源与确认记录”读取 `/api/packages/evidence?projectId=...`，不从模型自述推断审阅状态。
 
 新项目目录默认显示各包最高语义版本；同版本不同摘要保留为不同选项，不能静默挑选。CLI list 保留历史版本，已建项目始终使用原锁定内容。角色绑定与新需求入口也按最新版本处理，已经建好的群不迁移。
 

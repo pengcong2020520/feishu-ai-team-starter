@@ -1399,6 +1399,116 @@ function chatMessage(row, p, live = true) {
   wrap.append(picture, content);
   return wrap;
 }
+const approvalText = (value) =>
+  value == null ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value);
+function renderApprovalPanel(p, spec, saved) {
+  const panel = el("section", null, "approval-panel");
+  panel.append(
+    el("div", `审批关口 · ${approvalText(spec.riskLevel)} · ${spec.status === "expired" ? "已过期" : "待审批"}`, "approval-panel-head"),
+  );
+  const section = (number, title) => {
+    const box = el("section", null, "approval-section");
+    box.append(el("h3", `${number}. ${title}`));
+    panel.append(box);
+    return box;
+  };
+  const evidence = section(1, "触发依据");
+  const lines = Array.isArray(spec.triggerEvidence) ? spec.triggerEvidence : [spec.triggerEvidence];
+  for (const item of lines.filter((item) => item != null && item !== ""))
+    evidence.append(el("p", approvalText(item)));
+  if (!evidence.querySelector("p")) evidence.append(el("p", "暂无补充实测依据"));
+  const diff = section(2, "参数变更 Diff + 影响范围");
+  const items = Array.isArray(spec.paramDiff) ? spec.paramDiff : spec.paramDiff ? [spec.paramDiff] : [];
+  for (const item of items) {
+    if (!item || typeof item !== "object") continue;
+    diff.append(el("p", `${approvalText(item.label || item.field || "变更参数")}：${approvalText(item.before)} → ${approvalText(item.after)}${item.unit ? ` ${approvalText(item.unit)}` : ""}`));
+    if (item.min !== undefined || item.max !== undefined)
+      diff.append(el("small", `可调范围：${approvalText(item.min)} ～ ${approvalText(item.max)}`));
+  }
+  if (!items.length) diff.append(el("p", "按当前执行方案生效"));
+  diff.append(el("p", `影响范围：${approvalText(spec.impactScope)}`));
+  section(3, "风险与止损线").append(el("p", approvalText(spec.stopLossRule || "执行过程中如核心指标触发止损阈值将立即暂停")));
+  const rollback = section(4, "一键回滚方案 + 过期时间");
+  rollback.append(el("p", approvalText(spec.rollbackPlan || "立即暂停本次变更并恢复上一版基线配置")));
+  rollback.append(el("small", `审批截止：${Number.isFinite(Date.parse(spec.expiresAt)) ? new Date(spec.expiresAt).toLocaleString("zh-CN") : "时间无效"}`));
+  const previews = p.artifactPreviews || [];
+  if (previews.length) {
+    const links = el("div", null, "approval-previews");
+    for (const preview of previews) {
+      const url = safeUrl(preview.url);
+      if (!url) continue;
+      const a = el("a", `预览 · ${approvalText(preview.name)} ↗`);
+      a.href = url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      links.append(a);
+    }
+    panel.append(links);
+  }
+  if (spec.status !== "waiting" || !p.currentActions?.includes("confirm")) {
+    panel.append(el("p", spec.status === "expired" ? "该审批单已过期，请重新生成审批卡。" : "当前审批暂不可操作，请按项目提示处理。", "muted"));
+    return panel;
+  }
+  const modified = el("input");
+  modified.type = "text";
+  modified.maxLength = 120;
+  modified.placeholder = "输入修改后的目标参数值";
+  modified.setAttribute("aria-label", "改参执行值");
+  modified.value = saved.modified_value || "";
+  modified.oninput = () => saveDraft(p.cardId, "modified_value", modified.value);
+  const reason = el("select");
+  reason.setAttribute("aria-label", "驳回原因");
+  reason.append(el("option", "选择驳回原因"));
+  reason.firstChild.value = "";
+  for (const choice of spec.rejectReasons || []) {
+    const option = el("option", approvalText(choice));
+    option.value = approvalText(choice);
+    reason.append(option);
+  }
+  reason.value = saved.reject_reason || "";
+  reason.onchange = () => saveDraft(p.cardId, "reject_reason", reason.value);
+  const note = el("input");
+  note.type = "text";
+  note.maxLength = 4000;
+  note.placeholder = "补充说明或审批备注（选填）";
+  note.setAttribute("aria-label", "审批备注");
+  note.value = saved.feedback_note || "";
+  note.oninput = () => saveDraft(p.cardId, "feedback_note", note.value);
+  const fields = el("div", null, "approval-fields");
+  const modifyField = el("label", "改参执行值");
+  modifyField.append(modified);
+  const reasonField = el("label", "驳回原因");
+  reasonField.append(reason);
+  const noteField = el("label", "补充说明");
+  noteField.append(note);
+  fields.append(modifyField, reasonField, noteField);
+  panel.append(fields);
+  const controls = el("div", null, "approval-buttons");
+  const submit = (kind) => async () => {
+    for (const control of controls.querySelectorAll("button")) control.disabled = true;
+    const ok = await action(p, kind, {
+      value: {
+        action: "package_" + kind, projectId: p.id, stage: p.stage, cardId: p.cardId,
+        packageId: spec.packageId, nodeId: spec.nodeId,
+        approvalId: spec.approvalId, checkpointId: spec.checkpointId,
+        riskLevel: spec.riskLevel, expiresAt: spec.expiresAt,
+      },
+      formValue: {
+        modified_value: modified.value, reject_reason: reason.value,
+        feedback_note: note.value,
+      },
+    });
+    if (ok) drafts.delete(p.cardId);
+    else for (const control of controls.querySelectorAll("button")) control.disabled = false;
+  };
+  controls.append(
+    button("批准执行", submit("confirm"), "primary"),
+    button("改参执行", submit("modify")),
+    button("驳回并记录原因", submit("reject"), "danger"),
+  );
+  panel.append(controls);
+  return panel;
+}
 function projectControls(p) {
   const outer = el("div", null, "current-controls");
   if (!p.currentActions?.length && !p.contextProposal && !p.error) return outer;
@@ -1415,6 +1525,8 @@ function projectControls(p) {
   const summary = p.error || p.waitingFor || p.activity;
   if (summary && summary !== stageName(p))
     outer.append(el("p", summary, p.error ? "error" : "muted"));
+  const structuredApproval = p.approvalCard && ["waiting", "expired"].includes(p.approvalCard.status);
+  if (structuredApproval) outer.append(renderApprovalPanel(p, p.approvalCard, saved));
   const feedback = el("input");
   feedback.type = "text";
   feedback.maxLength = 4000;
@@ -1424,7 +1536,7 @@ function projectControls(p) {
   feedback.value = saved.feedback || "";
   feedback.oninput = () => saveDraft(p.cardId, "feedback", feedback.value);
   const actions = el("div", null, "actions");
-  if (p.currentActions.includes("reject")) actions.append(feedback);
+  if (!structuredApproval && p.currentActions.includes("reject")) actions.append(feedback);
   if (p.questions && p.currentActions.includes("answer")) {
     const controls = {};
     for (const q of p.questions.questions) {
@@ -1465,7 +1577,8 @@ function projectControls(p) {
       ),
     );
   }
-  for (const a of p.currentActions.filter((a) => a !== "answer")) {
+  for (const a of p.currentActions.filter((a) => a !== "answer" &&
+      !(structuredApproval && ["confirm", "modify", "reject"].includes(a)))) {
     const b = button(
       {
         confirm: p.pendingReview

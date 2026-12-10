@@ -204,6 +204,24 @@ export function appendEvalFeedback(rootOrFile, entry) {
     .then(async () => {
       await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
       await assertNotSymlink(file);
+      if (normalized.checkpointId && normalized.kind.startsWith('approval-')) {
+        let contents = '';
+        try { contents = await readFile(file, 'utf8'); }
+        catch (error) { if (error.code !== 'ENOENT') throw error; }
+        for (const row of contents.split(/\r?\n/)) {
+          if (!row) continue;
+          let previous;
+          try { previous = JSON.parse(row); } catch { continue; }
+          if (previous?.projectId !== normalized.projectId ||
+              previous?.checkpointId !== normalized.checkpointId ||
+              !String(previous.kind || '').startsWith('approval-')) continue;
+          if (previous.action !== normalized.action || previous.kind !== normalized.kind ||
+              JSON.stringify([previous.before, previous.after, previous.reason]) !==
+              JSON.stringify([normalized.before, normalized.after, normalized.reason]))
+            throw Error('此审批检查点已有不同决定，不能重复记录');
+          return structuredClone(previous);
+        }
+      }
       const flags =
         constants.O_APPEND |
         constants.O_CREAT |
