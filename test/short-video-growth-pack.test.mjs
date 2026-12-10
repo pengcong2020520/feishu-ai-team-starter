@@ -128,15 +128,15 @@ function scriptedAgent({ calls }) {
       await put(dir, 'experiment/diagnosis.json', data);
       await put(dir, 'approvals/approval-card.json', {
         title: '湖滨单店 24 小时放量审批', riskLevel: 'L3',
-        triggerEvidence: 'variant-a 的 3 秒留存 0.53、完播 0.31、线索成本 42 元；当前 100 元，提案 1000 元。',
+        triggerEvidence: 'variant-a 的 3 秒留存 0.53、完播 0.31、线索成本 30 元；当前 100 元，提案 1000 元。',
         impactScope: '杭州湖滨单店的演示预算，不触发真实投放。',
         paramDiff: {
-          field: 'finalBudgetCny', label: '试点日预算',
-          before: { proposalBudgetCny: 100, finalBudgetCny: 1000 },
-          after: { proposalBudgetCny: 1000, finalBudgetCny: 1000 },
-          min: 100, max: 1000, unit: '元',
+          field: 'dailyBudgetCny', label: '试点日预算',
+          before: { dailyBudgetCny: 100 },
+          after: { dailyBudgetCny: 1000 },
+          min: 100, max: 2000, unit: '元',
         },
-        stopLossRule: '实际花费达到 200 元仍无线索，立即暂停新增预算并复核口径。',
+        stopLossRule: '实际花费达到 100 元仍无线索，立即暂停新增预算并复核口径。',
         rollbackPlan: '停止新增预算，恢复到 100 元测试基线并保留原始指标。',
       });
       calls.push({ stage: 'growth-diagnose', execution: args.execution, data });
@@ -144,9 +144,9 @@ function scriptedAgent({ calls }) {
       const metrics = await get(dir, 'inputs/metrics-24h.json');
       const decision = await get(dir, 'context/last-approval-decision.json');
       const diagnosis = await get(dir, 'experiment/diagnosis.json');
-      assert.equal(decision.after.finalBudgetCny, 500);
+      assert.equal(decision.after.dailyBudgetCny, 500);
       const lines = metrics.variants.map(row => `| ${row.variantId} | ${row.retention3s} | ${row.completionRate} | ${row.cpl} | ${row.spend} | ${row.leads} |`).join('\n');
-      await put(dir, 'experiment/growth-report.md', `# 湖滨门店短视频增长复盘\n\n本报告使用内置模拟 24 小时剧本，不是实际投放记录。variant-a 达到潜力爆款演示阈值；原方案建议从 100 元提高到 1000 元，负责人改参为 500 元后进入下一轮试点。\n\n## 数据口径与原始证据\n\n时间窗为 24 小时。3 秒留存与完播为比例，线索成本与花费单位为元；以下五项均逐数来自 inputs/metrics-24h.json，未补造展示量、成交额或广告账单。\n\n| 变体 | 3 秒留存 | 完播 | 线索成本 | 花费 | 线索 |\n| --- | ---: | ---: | ---: | ---: | ---: |\n${lines}\n\n## 归因与反证\n\n裁决动作为 ${diagnosis.action}，风险级别 ${diagnosis.riskLevel}。variant-a 留存 ${metrics.variants[0].retention3s}、完播 ${metrics.variants[0].completionRate}、线索成本 ${metrics.variants[0].cpl}、线索 ${metrics.variants[0].leads}，符合矩阵第 4 档；其他变体没有相同证据，不应一起放量。当前数字只有单个演示窗口，下一轮仍需核查真实授权、线索质量和平台后台口径。\n\n## 审批与生效参数\n\n原审批候选值为 ${decision.before.finalBudgetCny} 元，实际改参后为 ${decision.after.finalBudgetCny} 元；提案预算仍为 ${decision.after.proposalBudgetCny} 元，改参理由是“${decision.reason}”。这是一项模拟项目审批决定，不代表广告平台已经扣费或执行。\n\n## 下一轮动作与止损\n\n按 500 元上限观察同口径的 3 秒留存、完播、线索成本和线索数。若实际花费达到 200 元仍无线索，暂停新增预算；若授权或价格条件变化，停止发布并复核素材。回滚时停止新增预算，恢复 100 元测试基线并保留本次原始记录。\n`);
+      await put(dir, 'experiment/growth-report.md', `# 湖滨门店短视频增长复盘\n\n本报告使用内置模拟 24 小时剧本，不是实际投放记录。variant-a 达到潜力爆款演示阈值；原方案建议从 100 元提高到 1000 元，负责人改参为 500 元后进入下一轮试点。\n\n## 数据口径与原始证据\n\n时间窗为 24 小时。3 秒留存与完播为比例，线索成本与花费单位为元；以下五项均逐数来自 inputs/metrics-24h.json，未补造展示量、成交额或广告账单。\n\n| 变体 | 3 秒留存 | 完播 | 线索成本 | 花费 | 线索 |\n| --- | ---: | ---: | ---: | ---: | ---: |\n${lines}\n\n## 归因与反证\n\n裁决动作为 ${diagnosis.action}，风险级别 ${diagnosis.riskLevel}。variant-a 留存 ${metrics.variants[0].retention3s}、完播 ${metrics.variants[0].completionRate}、线索成本 ${metrics.variants[0].cpl}、线索 ${metrics.variants[0].leads}，符合矩阵第 4 档；其他变体没有相同证据，不应一起放量。当前数字只有单个演示窗口，下一轮仍需核查真实授权、线索质量和平台后台口径。\n\n## 审批与生效参数\n\n试点基线为 ${decision.before.dailyBudgetCny} 元，原提案为 ${diagnosis.proposedBudgetCny} 元，实际改参后为 ${decision.after.dailyBudgetCny} 元；改参理由是“${decision.reason}”。这是一项模拟项目审批决定，不代表广告平台已经扣费或执行。\n\n## 下一轮动作与止损\n\n按 500 元上限观察同口径的 3 秒留存、完播、线索成本和线索数。若实际花费达到 100 元仍无线索，暂停新增预算；若授权或价格条件变化，停止发布并复核素材。回滚时停止新增预算，恢复 100 元测试基线并保留本次原始记录。\n`);
       calls.push({ stage: 'growth-summary', execution: args.execution });
     } else throw Error(`unexpected scripted outputs: ${outputs.join(', ')}`);
     return { ok: true, text: '已写入本步交付', stats };
@@ -264,6 +264,8 @@ test('offline fake Feishu workflow preserves slots, blocks forbidden copy, previ
   const metrics = await get(workspace, 'inputs/metrics-24h.json');
   assert.equal(diagnosis.action, 'scale-l3');
   assert.equal(diagnosis.riskLevel, 'L3');
+  assert.equal(diagnosis.currentBudgetCny, 100);
+  assert.equal(diagnosis.proposedBudgetCny, 1000);
   assert.deepEqual(diagnosis.variants, metrics.variants);
   assert.deepEqual(await validateGrowthDiagnosis(workspace), { ok: true, errors: [] });
   const invented = structuredClone(diagnosis);
@@ -273,7 +275,9 @@ test('offline fake Feishu workflow preserves slots, blocks forbidden copy, previ
   await put(workspace, 'experiment/diagnosis.json', diagnosis);
   assert.equal(calls.find(c => c.stage === 'growth-diagnose').execution, 'pi');
   const approvalEvidence = await get(workspace, 'approvals/approval-card.json');
-  assert.equal(approvalEvidence.paramDiff.after.finalBudgetCny, 1000);
+  assert.equal(approvalEvidence.paramDiff.field, 'dailyBudgetCny');
+  assert.deepEqual(approvalEvidence.paramDiff.before, { dailyBudgetCny: 100 });
+  assert.deepEqual(approvalEvidence.paramDiff.after, { dailyBudgetCny: 1000 });
   const snapshot = (await engine.snapshot([created.id]))[0];
   assert.equal(snapshot.approvalCard.riskLevel, 'L3');
   assert.deepEqual(snapshot.currentActions, ['confirm', 'modify', 'reject']);
@@ -304,14 +308,14 @@ test('offline fake Feishu workflow preserves slots, blocks forbidden copy, previ
   assert.equal(approvals.length, 3);
   const modified = approvals.find(row => row.action === 'modify');
   for (const row of [modified, decision, feedback.find(row => row.kind === 'approval-modify')]) {
-    assert.equal(row.before.finalBudgetCny, 1000);
-    assert.equal(row.after.finalBudgetCny, 500);
+    assert.deepEqual(row.before, { dailyBudgetCny: 100 });
+    assert.deepEqual(row.after, { dailyBudgetCny: 500 });
   }
   assert.equal(decision.reason, '先用半额验证线索质量');
   assert.equal(feedback.length, 1);
   assert.equal(feedback[0].source, 'feishu-card');
   const report = await readFile(path.join(workspace, 'experiment/growth-report.md'), 'utf8');
-  assert.match(report, /原审批候选值为 1000 元，实际改参后为 500 元/);
+  assert.match(report, /试点基线为 100 元，原提案为 1000 元，实际改参后为 500 元/);
   assert.equal(calls.find(c => c.stage === 'growth-summary').execution, 'pi');
   await press(engine, project, 'confirm');
   project = await engine.waitForIdle(created.id);
@@ -323,6 +327,13 @@ test('all four 24-hour demo scenarios switch under the deterministic diagnosis c
   const sample = await readJson(path.join(packageDir, 'workspace/metrics-24h-scenarios.json'));
   assert.deepEqual(sample.scenarios.map(item => item.id), ['weak-hook', 'slow-middle', 'loss-stop', 'potential-winner']);
   assert.deepEqual(sample.variants, sample.scenarios[3].variants);
+  for (const scenario of sample.scenarios) {
+    for (const variant of scenario.variants) {
+      assert.ok(variant.spend >= 50 && variant.spend <= 100, `${scenario.id}/${variant.variantId}: spend outside 50–100 CNY pilot range`);
+      assert.equal(variant.cpl, variant.leads === 0 ? 0 : variant.spend / variant.leads, `${scenario.id}/${variant.variantId}: CPL does not match spend and leads`);
+    }
+  }
+  assert.equal(sample.scenarios.find(item => item.id === 'loss-stop').variants[0].spend, 100);
   const workspace = path.join(root, 'workspace');
   for (const scenario of sample.scenarios) {
     await put(workspace, 'inputs/metrics-24h.json', { variants: scenario.variants, selectedScenario: scenario.id });
@@ -335,8 +346,8 @@ test('all four 24-hour demo scenarios switch under the deterministic diagnosis c
     if (scenario.expectedAction === 'scale-l3') await put(workspace, 'approvals/approval-card.json', {
       riskLevel: 'L3', impactScope: '杭州湖滨单店演示预算',
       triggerEvidence: '当前留存、完播和线索成本都达到团队演示线。',
-      paramDiff: { before: { finalBudgetCny: 1000 }, after: { finalBudgetCny: 1000 } },
-      stopLossRule: '花费达到 200 元仍无线索时暂停。',
+      paramDiff: { field: 'dailyBudgetCny', before: { dailyBudgetCny: 100 }, after: { dailyBudgetCny: 1000 }, min: 100, max: 2000 },
+      stopLossRule: '花费达到 100 元仍无线索时暂停。',
       rollbackPlan: '停止新增预算并恢复原 100 元测试基线。',
     });
     assert.deepEqual(await validateGrowthDiagnosis(workspace), { ok: true, errors: [] }, scenario.id);

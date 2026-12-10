@@ -5,14 +5,14 @@
   "metricDefinitions": {
     "retention3s": "3 秒留存比例，0–1",
     "completionRate": "完播比例，0–1",
-    "cpl": "每条线索成本，元",
+    "cpl": "每条线索成本，元；无线索时以 0 表示不可计算",
     "spend": "窗口内花费，元",
     "leads": "窗口内线索数"
   },
   "variants": [
-    { "variantId": "variant-a", "retention3s": 0.53, "completionRate": 0.31, "cpl": 42, "spend": 126, "leads": 3 },
-    { "variantId": "variant-b", "retention3s": 0.41, "completionRate": 0.19, "cpl": 70, "spend": 140, "leads": 2 },
-    { "variantId": "variant-c", "retention3s": 0.36, "completionRate": 0.16, "cpl": 120, "spend": 120, "leads": 1 }
+    { "variantId": "variant-a", "retention3s": 0.53, "completionRate": 0.31, "cpl": 30, "spend": 90, "leads": 3 },
+    { "variantId": "variant-b", "retention3s": 0.41, "completionRate": 0.19, "cpl": 40, "spend": 80, "leads": 2 },
+    { "variantId": "variant-c", "retention3s": 0.36, "completionRate": 0.16, "cpl": 60, "spend": 60, "leads": 1 }
   ],
   "scenarios": [
     {
@@ -23,7 +23,7 @@
       "variants": [
         { "variantId": "variant-a", "retention3s": 0.18, "completionRate": 0.22, "cpl": 0, "spend": 60, "leads": 0 },
         { "variantId": "variant-b", "retention3s": 0.24, "completionRate": 0.19, "cpl": 0, "spend": 50, "leads": 0 },
-        { "variantId": "variant-c", "retention3s": 0.27, "completionRate": 0.16, "cpl": 0, "spend": 45, "leads": 0 }
+        { "variantId": "variant-c", "retention3s": 0.27, "completionRate": 0.16, "cpl": 0, "spend": 55, "leads": 0 }
       ]
     },
     {
@@ -43,9 +43,9 @@
       "focusVariantId": "variant-a",
       "expectedAction": "stop-loss",
       "variants": [
-        { "variantId": "variant-a", "retention3s": 0.48, "completionRate": 0.28, "cpl": 0, "spend": 180, "leads": 0 },
-        { "variantId": "variant-b", "retention3s": 0.33, "completionRate": 0.17, "cpl": 0, "spend": 105, "leads": 0 },
-        { "variantId": "variant-c", "retention3s": 0.29, "completionRate": 0.12, "cpl": 0, "spend": 92, "leads": 0 }
+        { "variantId": "variant-a", "retention3s": 0.48, "completionRate": 0.28, "cpl": 0, "spend": 100, "leads": 0 },
+        { "variantId": "variant-b", "retention3s": 0.33, "completionRate": 0.17, "cpl": 0, "spend": 95, "leads": 0 },
+        { "variantId": "variant-c", "retention3s": 0.29, "completionRate": 0.12, "cpl": 0, "spend": 90, "leads": 0 }
       ]
     },
     {
@@ -54,9 +54,9 @@
       "focusVariantId": "variant-a",
       "expectedAction": "scale-l3",
       "variants": [
-        { "variantId": "variant-a", "retention3s": 0.53, "completionRate": 0.31, "cpl": 42, "spend": 126, "leads": 3 },
-        { "variantId": "variant-b", "retention3s": 0.41, "completionRate": 0.19, "cpl": 70, "spend": 140, "leads": 2 },
-        { "variantId": "variant-c", "retention3s": 0.36, "completionRate": 0.16, "cpl": 120, "spend": 120, "leads": 1 }
+        { "variantId": "variant-a", "retention3s": 0.53, "completionRate": 0.31, "cpl": 30, "spend": 90, "leads": 3 },
+        { "variantId": "variant-b", "retention3s": 0.41, "completionRate": 0.19, "cpl": 40, "spend": 80, "leads": 2 },
+        { "variantId": "variant-c", "retention3s": 0.36, "completionRate": 0.16, "cpl": 60, "spend": 60, "leads": 1 }
       ]
     }
   ],
