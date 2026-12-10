@@ -3,7 +3,7 @@
   "runtime": "feishu-team/1",
   "id": "web-studio",
   "name": "筑页 · 网页团队",
-  "version": "1.0.4",
+  "version": "1.0.3",
   "description": "产品、设计、开发协作，保留已验证的网页制作流程。",
   "author": "Feishu AI Team contributors",
   "license": "MIT; upstream notices apply",
@@ -192,7 +192,7 @@
     },
     {
       "id": "flow-walkthrough",
-      "version": "1.0.3",
+      "version": "1.0.2",
       "path": "skills/flow-walkthrough/SKILL.md",
       "description": "flow-walkthrough",
       "inputs": [
