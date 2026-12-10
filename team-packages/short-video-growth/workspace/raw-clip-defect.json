@@ -1,0 +1,46 @@
+{
+  "synthetic": true,
+  "packageId": "demo-four-shot-01",
+  "customer_consent_flag": true,
+  "consentEvidence": "演示用授权勾选记录，仅证明流程字段存在；真实项目应核查授权原件和使用范围。",
+  "slots": [
+    {
+      "slotIndex": 1,
+      "shotType": "hook",
+      "durationSec": 3,
+      "description": "门店入口中景，长辈与家人自然进画，店招清楚。",
+      "lighting": "even",
+      "sharpness": "clear",
+      "subjectVisible": true
+    },
+    {
+      "slotIndex": 2,
+      "shotType": "highlight",
+      "durationSec": 3,
+      "description": "顾客看到试拍画面后的自然反应，面部清楚。",
+      "lighting": "even",
+      "sharpness": "clear",
+      "subjectVisible": true,
+      "highlight": { "startSec": 0.4, "endSec": 2.2 }
+    },
+    {
+      "slotIndex": 3,
+      "shotType": "process",
+      "durationSec": 4,
+      "description": "摄影师调整柔光与站位，动作连续，双手可见。",
+      "lighting": "even",
+      "sharpness": "clear",
+      "subjectVisible": true
+    },
+    {
+      "slotIndex": 4,
+      "shotType": "cta",
+      "durationSec": 3,
+      "description": "门店体验价牌与预约动作，但逆光导致价牌和主体模糊。",
+      "lighting": "backlit",
+      "sharpness": "blurred",
+      "subjectVisible": false,
+      "defect": "演示局部打回：只需补传镜头 4 的清晰版本。"
+    }
+  ]
+}

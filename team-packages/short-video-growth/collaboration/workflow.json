@@ -1,0 +1,73 @@
+{
+  "entry": "blueprint-extract",
+  "coordinator": "strategist",
+  "maxSteps": 80,
+  "relations": [
+    { "from": "strategist", "to": "strategist", "kind": "dispatch" },
+    { "from": "strategist", "to": "producer", "kind": "dispatch" },
+    { "from": "strategist", "to": "growth", "kind": "dispatch" },
+    { "from": "producer", "to": "growth", "kind": "handoff" },
+    { "from": "growth", "to": "strategist", "kind": "synthesize" }
+  ],
+  "nodes": [
+    {
+      "id": "blueprint-extract", "name": "拆解爆款与四镜蓝图", "type": "task",
+      "role": "strategist", "skills": ["blueprint-extract"], "execution": "pi",
+      "prompt": "基于项目目标、inputs/benchmark-samples.json 和 inputs/store-profile.json，交付四镜蓝图与能到店拍摄的清单。演示摘要是结构化素材，不声称看过真实视频。",
+      "outputs": ["blueprint", "shot-checklist"], "validator": "growth-blueprint",
+      "next": "confirm-blueprint"
+    },
+    {
+      "id": "confirm-blueprint", "name": "确认四镜蓝图", "type": "gate",
+      "role": "strategist", "approval": "confirm-blueprint",
+      "next": "clip-qc", "reject": "blueprint-extract"
+    },
+    {
+      "id": "clip-qc", "name": "逐镜原料质检", "type": "task",
+      "role": "producer", "skills": ["clip-qc"], "execution": "pi",
+      "prompt": "读取 inputs/raw-clip.json 与已确认蓝图；核验肖像授权及四镜质量。仅退回确实有问题的槽位，保留已通过槽位；有补传时重检第 4 镜并沿用其他已通过结论。",
+      "outputs": ["qc-report"], "validator": "growth-qc",
+      "next": "variants-render",
+      "route": { "artifact": "qc-report", "field": "status", "cases": { "partial-reject": "fix-rejected-slot", "blocked": "fix-rejected-slot", "pass": "variants-render" } }
+    },
+    {
+      "id": "fix-rejected-slot", "name": "补传标红镜头", "type": "gate",
+      "role": "producer", "approval": "fix-rejected-slot",
+      "next": "clip-qc"
+    },
+    {
+      "id": "variants-render", "name": "三组变体与竖屏预览", "type": "task",
+      "role": "producer", "skills": ["variant-generate"], "execution": "sdk",
+      "prompt": "用通过质检的四镜和门店档案制作三组不同钩子，逐条核对禁语与字幕；无论 status 为 blocked 还是 ready，都交付 variants.json 与单文件 9:16 HTML 预览。blocked 时修正后重入本节点。",
+      "outputs": ["variants", "variants-preview"], "validator": "growth-variants",
+      "next": "growth-diagnose",
+      "route": { "artifact": "variants", "field": "status", "cases": { "blocked": "variants-render", "ready": "growth-diagnose" } }
+    },
+    {
+      "id": "growth-diagnose", "name": "24 小时赛马归因", "type": "task",
+      "role": "growth", "skills": ["growth-diagnose"], "execution": "pi",
+      "prompt": "逐数引用 inputs/metrics-24h.json 的当前 variants 指标，按团队五档矩阵裁决。若 action=scale-l3，同时写 approvals/approval-card.json；其他分支不生成放量审批单。",
+      "outputs": ["diagnosis"], "validator": "growth-diagnosis",
+      "next": "growth-summary",
+      "route": { "artifact": "diagnosis", "field": "action", "cases": { "mutate-hook": "variants-render", "trim-middle": "variants-render", "boost-cta": "variants-render", "stop-loss": "growth-summary", "scale-l3": "approve-scale-l3" } }
+    },
+    {
+      "id": "approve-scale-l3", "name": "人工确认 L3 放量", "type": "gate",
+      "role": "growth", "approval": "scale-l3", "release": true,
+      "riskLevel": "L3", "approvalArtifact": "approval-card", "expiresHours": 12,
+      "next": "growth-summary", "reject": "growth-diagnose"
+    },
+    {
+      "id": "growth-summary", "name": "增长复盘", "type": "task",
+      "role": "growth", "skills": ["growth-summary"], "execution": "pi",
+      "prompt": "读取原始 24 小时指标、诊断和实际审批决定，交付能复核数据与下一步动作的增长复盘。若改参，以 context/last-approval-decision.json 为最终生效值。",
+      "outputs": ["growth-report"], "validator": "files", "next": "accept"
+    },
+    {
+      "id": "accept", "name": "验收增长复盘", "type": "gate",
+      "role": "strategist", "approval": "accept",
+      "next": "done", "reject": "growth-summary"
+    },
+    { "id": "done", "name": "已完成", "type": "done" }
+  ]
+}

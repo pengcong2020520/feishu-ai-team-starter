@@ -1,0 +1,18 @@
+{
+  "synthetic": true,
+  "storeId": "demo-lake-store",
+  "storeName": "杭州湖滨银发形象摄影试点店",
+  "city": "杭州",
+  "district": "上城区",
+  "businessArea": "湖滨商圈",
+  "nearbyCommunities": ["青年路社区", "东平巷社区", "清波门社区"],
+  "audience": "愿意与家人一起拍摄纪念照的中老年顾客",
+  "offer": {
+    "hookText": "29.9 元到店体验拍摄",
+    "introPriceCny": 29.9,
+    "scope": "仅为试点演示的单人体验拍摄，不代表完整套餐价。",
+    "confirmation": "发布前由门店核对活动时间、服务内容和实际售价。"
+  },
+  "cta": "到店询问体验时段",
+  "note": "门店和活动均为虚构示例。"
+}

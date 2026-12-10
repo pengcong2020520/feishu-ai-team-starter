@@ -11,6 +11,7 @@
 | 筑页 · 网页团队 | 产品经理、设计、程序员 | 澄清最多三轮 → 确认 PRD → 设计 → 确认设计 → 开发 → 新会话走查 → 验收；支持打回 |
 | 筑域 · 应用开发团队 | 产品经理、设计师、架构师、全栈程序员、测试部署工程师 | 规格 → 架构 → 任务 → 实现 → 复核 → 实测 → 本机发布 → 验收；失败回修 |
 | 观澜 · 投研团队 | 研究主理人、公司研究员、宏观策略师、量化研究员、风险分析师 | 确认研究范围 → 按任务依赖组织专家研究与反方审查 → 综合报告 → 确认交付 |
+| 拾光 · 短视频增长团队 | 爆款拆解官、质检与变体官、赛马归因官 | 四镜蓝图确认 → 第 4 镜可局部打回 → 三组竖屏变体与禁语校验 → 模拟 24 小时归因 → L3 人工放量审批 → 增长复盘验收 |
 | 文枢 · Newtype 内容团队 | 主编、副主编、研究、核查、提取、作者、编辑、归档 | 副主编提出最小够用计划，平台代表主编调度；已有稿件可直接编辑，主编汇总，验收后归档 |
 
 Newtype 是独立来源适配包。安装器固定到 `newtype-01/newtype-codex@e22b7771549572439a092295bb370075ded261a3`，保留原角色模板、协作原文与修改声明，不运行其全局安装器。该提交插件声明 SUL-1.0，但根目录未提供 LICENSE；安装包同时保留同作者 newtype-os 固定版本的 SUL 文本及来源说明，不能把它当作 MIT 或据此推定商业再分发权利。上游内容只下载到本机 `data/packages/`，不纳入平台的 MIT 源码。
@@ -65,6 +66,8 @@ workflow 具有 entry、coordinator、relations、nodes、maxSteps（默认 80�
 task 可声明 `route: {artifact, field, cases: {ready: "下一节点", revise: "修改节点"}}`，从本步已声明的 JSON 产物读取枚举结果；未知值即停，不执行任意表达式。
 
 结构化审批关口的 `approvalArtifact` 指向 `manifest.artifacts` 中已声明的 JSON 产物，且须声明 `reject` 去向，不能同时使用 `questions=true`。JSON 可提供 `title`、`triggerEvidence`、`paramDiff`、`impactScope`、`stopLossRule`、`rollbackPlan`；平台从项目工作区安全读取，按这些字段生成飞书 2.0 审批卡。`riskLevel` 为 L0、L1、L2、L3，未填时卡片按 L1 展示；L3 必须同时设置 `release: true`，不能由自动审核推进。`expiresHours` 为 1～168，未填时 12 小时。审批人可批准、在 `paramDiff` 约束内改参，或选择原因驳回；过期卡结单后可从工作台重新生成。工作区中已生成的声明式 HTML 产物会显示独立预览链接，默认使用模型预览端口 4871，与工作台页面分源。
+
+拾光包的 L0–L3 业务边界见[团队增长手册](../../team-packages/short-video-growth/knowledge/growth-playbook.md)：L0 只读，L1 是内部确认，L2 处理单店内容调整与止损建议，超过 100 元的加预算或跨店放量进入 L3。`growth-diagnose` 从原始指标逐数核对，触发 L3 才生成审批 JSON；`approve-scale-l3` 使用 `release: true`、12 小时有效期和人工改参。审批结果写入项目 `context/approvals.json`，改参决定另写 `context/last-approval-decision.json`，并回流到根目录 `data/eval-feedback.jsonl`。这份回流是标准化审批记录，可供后续评测使用，不表示 `eval-trace` 已自动读取。
 
 prompt 可使用 `{{demand}}`、`{{feedback}}`、`{{round}}`。task 的输出按清单检查文件、长度、JSON 字段；网页包额外复用已有网页交付校验器。内置 validator 为 files、web-clarify、web-prd、web-design、web-site、web-walkthrough、app-verification、app-deployment、growth-blueprint、growth-qc、growth-variants、growth-diagnosis。应用校验器只认平台 Docker 运行 SQLite 迁移和 Node 测试的回执；部署节点需要直属的 `release=true` 关口。第三方不可注入任意可执行校验代码。
 

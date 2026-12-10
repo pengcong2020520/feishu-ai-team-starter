@@ -36,7 +36,7 @@ export async function teamPack(argv, { root = process.cwd(), log = console.log }
     log(JSON.stringify(await installNewtype(root)));
     const env = readEnv(path.join(root, '.env'));
     for (const role of ['product', 'designer', 'developer']) if (env[`FEISHU_${role.toUpperCase()}_APP_ID`] && env[`FEISHU_${role.toUpperCase()}_APP_SECRET`]) await bindRole(root, 'web-studio', role, role, env);
-    log('三套团队已安装。网页团队复用已有机器人；其他团队可先在本机运行。打开 /teams 选择团队和目标。'); return;
+    log('三套团队已安装。网页团队复用已有机器人；其他团队可先在本机运行。拾光短视频增长团队按需运行 node scripts/team-pack.mjs install team-packages/short-video-growth。打开 /teams 选择团队和目标。'); return;
   }
   if (command === 'list') { log(JSON.stringify(await listPackages(root), null, 2)); return; }
   if (command === 'bind') { log(JSON.stringify(await bindRole(root, source, rest[0], rest[1], readEnv(path.join(root, '.env'))))); return; }
@@ -51,7 +51,7 @@ export async function teamPack(argv, { root = process.cwd(), log = console.log }
     const temp = await mkdtemp(path.join(os.tmpdir(), 'team-pack-reproduce-'));
     try { const bundle = path.join(temp, 'export.team.json'); const exported = await exportPackage(source, bundle); const installed = await installPackage(bundle, temp); const p = await lockedPackage(temp, installed); if (p.hash !== exported.hash) throw Error('重新导入摘要不符'); log(JSON.stringify({ ok: true, level: '结构、摘要与干净目录导出导入；未调用模型或飞书', ...exported }, null, 2)); } finally { await rm(temp, { recursive: true, force: true }); } return;
   }
-  log('团队包：\n  node scripts/team-pack.mjs init\n  node scripts/team-pack.mjs validate <目录>\n  node scripts/team-pack.mjs export <目录> <输出.team.json>\n  node scripts/team-pack.mjs install <目录|.team.json|GitHub固定提交目录链接|newtype>\n  node scripts/team-pack.mjs doctor <包ID>\n  node scripts/team-pack.mjs verify-export <目录>\n  node scripts/team-pack.mjs list\n  node scripts/team-pack.mjs bind <包ID> <角色ID> <已有机器人键>\n  node scripts/team-pack.mjs bots <包ID>');
+  log('团队包：\n  node scripts/team-pack.mjs init\n  node scripts/team-pack.mjs validate <目录>\n  node scripts/team-pack.mjs export <目录> <输出.team.json>\n  node scripts/team-pack.mjs install <目录|.team.json|GitHub固定提交目录链接|newtype>\n  node scripts/team-pack.mjs install team-packages/short-video-growth  # 按需安装拾光\n  node scripts/team-pack.mjs doctor <包ID>\n  node scripts/team-pack.mjs verify-export <目录>\n  node scripts/team-pack.mjs list\n  node scripts/team-pack.mjs bind <包ID> <角色ID> <已有机器人键>\n  node scripts/team-pack.mjs bots <包ID>');
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try { await teamPack(process.argv.slice(2)); } catch (e) { console.error(e.message); process.exitCode = 1; }
