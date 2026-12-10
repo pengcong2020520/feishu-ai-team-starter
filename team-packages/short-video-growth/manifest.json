@@ -1,0 +1,180 @@
+{
+  "schemaVersion": 1,
+  "runtime": "feishu-team/1",
+  "id": "short-video-growth",
+  "name": "拾光 · 短视频增长团队",
+  "version": "1.0.0",
+  "description": "三角色用四镜结构化原料完成爆款拆解、局部质检、竖屏变体预览与 24 小时赛马归因；媒体处理和真实投放由外部系统承担。",
+  "author": "Feishu AI Team contributors",
+  "license": "MIT",
+  "files": [
+    "LICENSE",
+    "agents/growth.md",
+    "agents/producer.md",
+    "agents/strategist.md",
+    "collaboration/SKILL.md",
+    "collaboration/workflow.json",
+    "knowledge/compliance-rules.md",
+    "knowledge/growth-playbook.md",
+    "manifest.json",
+    "skills/blueprint-extract/SKILL.md",
+    "skills/blueprint-extract/references/document-profile.md",
+    "skills/clip-qc/SKILL.md",
+    "skills/growth-diagnose/SKILL.md",
+    "skills/growth-summary/SKILL.md",
+    "skills/growth-summary/references/document-profile.md",
+    "skills/variant-generate/SKILL.md",
+    "workspace/benchmark-samples.json",
+    "workspace/metrics-24h-scenarios.json",
+    "workspace/raw-clip-defect.json",
+    "workspace/store-profile.json"
+  ],
+  "workflow": "collaboration/workflow.json",
+  "collaboration": "collaboration/SKILL.md",
+  "roles": [
+    {
+      "id": "strategist",
+      "name": "AI 爆款拆解官",
+      "description": "确认赛道与对标证据，产出四镜拍摄蓝图并协调交接。",
+      "prompt": "agents/strategist.md",
+      "skills": ["blueprint-extract"],
+      "tools": ["Read", "Write", "Edit", "Glob", "Skill"],
+      "read": ["inputs", "blueprint", "qc", "creative", "experiment", "approvals", "context"],
+      "write": ["blueprint", "inputs"],
+      "memory": "project",
+      "model": "default",
+      "color": "blue"
+    },
+    {
+      "id": "producer",
+      "name": "AI 质检与变体官",
+      "description": "逐镜质检，保留合格镜头，制作合规的三组竖屏分镜变体。",
+      "prompt": "agents/producer.md",
+      "skills": ["clip-qc", "variant-generate"],
+      "tools": ["Read", "Write", "Edit", "Glob", "Skill"],
+      "read": ["inputs", "blueprint", "qc", "creative", "experiment", "context"],
+      "write": ["qc", "creative"],
+      "memory": "project",
+      "model": "default",
+      "color": "purple"
+    },
+    {
+      "id": "growth",
+      "name": "AI 赛马归因官",
+      "description": "核对 24 小时原始漏斗，给出五档决策、放量审批依据与复盘。",
+      "prompt": "agents/growth.md",
+      "skills": ["growth-diagnose", "growth-summary"],
+      "tools": ["Read", "Write", "Edit", "Glob", "Skill"],
+      "read": ["inputs", "blueprint", "qc", "creative", "experiment", "approvals", "context"],
+      "write": ["experiment", "approvals"],
+      "memory": "project",
+      "model": "default",
+      "color": "green"
+    }
+  ],
+  "skills": [
+    {
+      "id": "blueprint-extract",
+      "version": "1.0.0",
+      "path": "skills/blueprint-extract/SKILL.md",
+      "description": "从对标摘要和门店档案提炼四镜蓝图与可执行打卡清单。",
+      "inputs": ["inputs/benchmark-samples.json", "inputs/store-profile.json", "项目目标"],
+      "outputs": ["blueprint/blueprint.json", "blueprint/shot-checklist.md"],
+      "tools": ["Read", "Write", "Edit"],
+      "resources": ["skills/blueprint-extract/references/document-profile.md"]
+    },
+    {
+      "id": "clip-qc",
+      "version": "1.0.0",
+      "path": "skills/clip-qc/SKILL.md",
+      "description": "核验肖像授权与四镜质量，只退回不合格槽位。",
+      "inputs": ["inputs/raw-clip.json", "blueprint/blueprint.json"],
+      "outputs": ["qc/qc-report.json"],
+      "tools": ["Read", "Write", "Edit"],
+      "resources": []
+    },
+    {
+      "id": "variant-generate",
+      "version": "1.0.0",
+      "path": "skills/variant-generate/SKILL.md",
+      "description": "制作三组城市钩子与自包含 9:16 竖屏分镜预览。",
+      "inputs": ["blueprint/blueprint.json", "qc/qc-report.json", "inputs/store-profile.json"],
+      "outputs": ["creative/variants.json", "creative/variants-preview.html"],
+      "tools": ["Read", "Write", "Edit"],
+      "resources": []
+    },
+    {
+      "id": "growth-diagnose",
+      "version": "1.0.0",
+      "path": "skills/growth-diagnose/SKILL.md",
+      "description": "逐数核对赛马指标，按五档矩阵给出动作与条件性 L3 审批单。",
+      "inputs": ["inputs/metrics-24h.json", "creative/variants.json"],
+      "outputs": ["experiment/diagnosis.json", "approvals/approval-card.json"],
+      "tools": ["Read", "Write", "Edit"],
+      "resources": []
+    },
+    {
+      "id": "growth-summary",
+      "version": "1.0.0",
+      "path": "skills/growth-summary/SKILL.md",
+      "description": "以原始指标、诊断和审批最终决定形成可追溯增长复盘。",
+      "inputs": ["experiment/diagnosis.json", "inputs/metrics-24h.json", "context/last-approval-decision.json"],
+      "outputs": ["experiment/growth-report.md"],
+      "tools": ["Read", "Write", "Edit"],
+      "resources": ["skills/growth-summary/references/document-profile.md"]
+    }
+  ],
+  "workspace": {
+    "directories": ["inputs", "blueprint", "qc", "creative", "experiment", "approvals"],
+    "templates": [
+      { "source": "workspace/benchmark-samples.json", "target": "inputs/benchmark-samples.json" },
+      { "source": "workspace/raw-clip-defect.json", "target": "inputs/raw-clip.json" },
+      { "source": "workspace/store-profile.json", "target": "inputs/store-profile.json" },
+      { "source": "workspace/metrics-24h-scenarios.json", "target": "inputs/metrics-24h-scenarios.json" },
+      { "source": "workspace/metrics-24h-scenarios.json", "target": "inputs/metrics-24h.json" }
+    ]
+  },
+  "knowledge": {
+    "format": "wiki/1",
+    "pages": [
+      {
+        "id": "compliance-rules",
+        "title": "短视频合规与可读性",
+        "summary": "禁语、肖像授权与竖屏字幕安全区的团队硬规则。",
+        "tags": ["合规", "字幕", "授权"],
+        "sources": ["团队包演示规则；TikTok for Business 竖屏安全区指南；W3C WCAG 2.2 对比度说明"],
+        "status": "confirmed",
+        "links": ["growth-playbook"],
+        "path": "knowledge/compliance-rules.md"
+      },
+      {
+        "id": "growth-playbook",
+        "title": "四镜母版与 24 小时赛马",
+        "summary": "三套首发母版、五档确定性归因决策与 L0–L3 审批边界。",
+        "tags": ["四镜", "赛马", "审批"],
+        "sources": ["团队包内置增长校验器与本包演示规则；Google Ads 指标释义"],
+        "status": "confirmed",
+        "links": ["compliance-rules"],
+        "path": "knowledge/growth-playbook.md"
+      }
+    ]
+  },
+  "artifacts": [
+    { "id": "blueprint", "name": "四镜爆款蓝图", "path": "blueprint/blueprint.json", "format": "json", "requiredKeys": ["status", "slots"], "minBytes": 80 },
+    { "id": "shot-checklist", "name": "四镜拍摄打卡清单", "path": "blueprint/shot-checklist.md", "format": "markdown", "minBytes": 80 },
+    { "id": "qc-report", "name": "原料质检报告", "path": "qc/qc-report.json", "format": "json", "requiredKeys": ["status", "slots"], "minBytes": 80 },
+    { "id": "variants", "name": "三组创意变体", "path": "creative/variants.json", "format": "json", "requiredKeys": ["status", "variants"], "minBytes": 80 },
+    { "id": "variants-preview", "name": "9:16 竖屏分镜预览", "path": "creative/variants-preview.html", "format": "html", "minBytes": 100 },
+    { "id": "diagnosis", "name": "24 小时赛马归因", "path": "experiment/diagnosis.json", "format": "json", "requiredKeys": ["action"], "minBytes": 80 },
+    { "id": "approval-card", "name": "L3 放量审批依据", "path": "approvals/approval-card.json", "format": "json", "minBytes": 80 },
+    { "id": "growth-report", "name": "短视频增长复盘", "path": "experiment/growth-report.md", "format": "markdown", "minBytes": 120 }
+  ],
+  "examples": [
+    {
+      "name": "银发形象摄影单店赛马演示",
+      "demand": "使用项目 inputs/ 中四份内置演示资料，拆解银发形象摄影的四镜脚本，先核验原料包第 4 镜的逆光问题；按门店档案做三组 9:16 变体，读取默认的 24 小时潜力爆款剧本，提交 L3 放量审批并复盘。演示数据不可当作真实投放记录。",
+      "expectedArtifacts": ["shot-checklist", "variants-preview", "growth-report"]
+    }
+  ],
+  "sources": []
+}

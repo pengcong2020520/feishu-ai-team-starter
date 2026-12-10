@@ -1,0 +1,64 @@
+{
+  "synthetic": true,
+  "windowHours": 24,
+  "selectedScenario": "potential-winner",
+  "metricDefinitions": {
+    "retention3s": "3 秒留存比例，0–1",
+    "completionRate": "完播比例，0–1",
+    "cpl": "每条线索成本，元",
+    "spend": "窗口内花费，元",
+    "leads": "窗口内线索数"
+  },
+  "variants": [
+    { "variantId": "variant-a", "retention3s": 0.53, "completionRate": 0.31, "cpl": 42, "spend": 126, "leads": 3 },
+    { "variantId": "variant-b", "retention3s": 0.41, "completionRate": 0.19, "cpl": 70, "spend": 140, "leads": 2 },
+    { "variantId": "variant-c", "retention3s": 0.36, "completionRate": 0.16, "cpl": 120, "spend": 120, "leads": 1 }
+  ],
+  "scenarios": [
+    {
+      "id": "weak-hook",
+      "description": "首屏吸引不足；未达到止损花费线。",
+      "focusVariantId": "variant-a",
+      "expectedAction": "mutate-hook",
+      "variants": [
+        { "variantId": "variant-a", "retention3s": 0.18, "completionRate": 0.22, "cpl": 0, "spend": 60, "leads": 0 },
+        { "variantId": "variant-b", "retention3s": 0.24, "completionRate": 0.19, "cpl": 0, "spend": 50, "leads": 0 },
+        { "variantId": "variant-c", "retention3s": 0.27, "completionRate": 0.16, "cpl": 0, "spend": 45, "leads": 0 }
+      ]
+    },
+    {
+      "id": "slow-middle",
+      "description": "3 秒留存尚可，但中段拖沓导致完播低。",
+      "focusVariantId": "variant-a",
+      "expectedAction": "trim-middle",
+      "variants": [
+        { "variantId": "variant-a", "retention3s": 0.39, "completionRate": 0.11, "cpl": 80, "spend": 80, "leads": 1 },
+        { "variantId": "variant-b", "retention3s": 0.36, "completionRate": 0.12, "cpl": 0, "spend": 55, "leads": 0 },
+        { "variantId": "variant-c", "retention3s": 0.34, "completionRate": 0.13, "cpl": 0, "spend": 55, "leads": 0 }
+      ]
+    },
+    {
+      "id": "loss-stop",
+      "description": "消耗过线仍无线索，优先止损。",
+      "focusVariantId": "variant-a",
+      "expectedAction": "stop-loss",
+      "variants": [
+        { "variantId": "variant-a", "retention3s": 0.48, "completionRate": 0.28, "cpl": 0, "spend": 180, "leads": 0 },
+        { "variantId": "variant-b", "retention3s": 0.33, "completionRate": 0.17, "cpl": 0, "spend": 105, "leads": 0 },
+        { "variantId": "variant-c", "retention3s": 0.29, "completionRate": 0.12, "cpl": 0, "spend": 92, "leads": 0 }
+      ]
+    },
+    {
+      "id": "potential-winner",
+      "description": "留存、完播和线索成本过线，提议加预算时进入 L3 审批。",
+      "focusVariantId": "variant-a",
+      "expectedAction": "scale-l3",
+      "variants": [
+        { "variantId": "variant-a", "retention3s": 0.53, "completionRate": 0.31, "cpl": 42, "spend": 126, "leads": 3 },
+        { "variantId": "variant-b", "retention3s": 0.41, "completionRate": 0.19, "cpl": 70, "spend": 140, "leads": 2 },
+        { "variantId": "variant-c", "retention3s": 0.36, "completionRate": 0.16, "cpl": 120, "spend": 120, "leads": 1 }
+      ]
+    }
+  ],
+  "switchInstruction": "将所选 scenarios 项的 variants 复制到本文件顶层 variants，并更新 selectedScenario；当前顶层已是 potential-winner。"
+}
