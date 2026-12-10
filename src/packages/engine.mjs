@@ -181,6 +181,10 @@ export function createPackageEngine({
     for (const id of changed)
       stateStore.put(state.projects.find((p) => p.id === id));
     for (const p of state.projects) persisted.set(p.id, copy(p));
+    for (const p of state.projects)
+      if (p.pendingEvalFeedback?.length)
+        try { await flushPendingEvalFeedback(p); }
+        catch (error) { console.error(`审批反馈恢复写入失败：${error.message}`); }
   })();
   const save = (projectId, requestId, replacement) => {
     const project = copy(replacement ?? state.projects.find((p) => p.id === projectId));
@@ -203,6 +207,14 @@ export function createPackageEngine({
     writes = task.catch(() => {});
     return task;
   };
+  // The committed project owns the decision; JSONL is an idempotent projection.
+  async function flushPendingEvalFeedback(p) {
+    const pending = p.pendingEvalFeedback || [];
+    if (!pending.length) return;
+    for (const entry of pending) await appendEvalFeedback(root, entry);
+    p.pendingEvalFeedback = [];
+    await save(p.id);
+  }
   const saveHistory = (p) => {
     const snapshot = copy(p.history);
     const task = writes.then(() =>
@@ -1145,6 +1157,9 @@ export function createPackageEngine({
     const pack = await packFor(p);
     p.busy = true;
     try {
+      if (p.pendingEvalFeedback?.length)
+        try { await flushPendingEvalFeedback(p); }
+        catch (error) { console.error(`审批反馈重试写入失败：${error.message}`); }
       if (p.approvalContextPending) {
         await sync(p);
         if (p.lastApprovalDecision?.checkpointId === p.approvalCard?.checkpointId)
@@ -1767,18 +1782,22 @@ export function createPackageEngine({
           const source = event.source === "feishu" ? "feishu-card" : "workbench";
           const actor = event.actor || "确认人";
           if (parsed.code === "EXPIRED") {
-            await appendEvalFeedback(root, {
+            const feedbackEntry = {
               kind: "approval-expired", projectId: p.id, packageId: spec.packageId,
               stage: p.stage, nodeId: n.id, approvalId: spec.approvalId,
               checkpointId: spec.checkpointId, riskLevel: spec.riskLevel,
-              before: null, after: null, reason: parsed.message, actor: "系统", source,
-            });
+              action: "expired", before: null, after: null,
+              reason: parsed.message, actor: "系统", source,
+            };
             const expired = copy(p);
             expired.approvalCard.status = "expired";
             expired.approvalCard.settledBy = "系统";
             expired.approvalCard.settledReason = parsed.message;
             expired.error = parsed.message;
+            (expired.pendingEvalFeedback ||= []).push(feedbackEntry);
             await save(p.id, undefined, expired);
+            try { await flushPendingEvalFeedback(expired); }
+            catch (error) { console.error(`审批过期反馈写入失败：${error.message}`); }
             try { await send(expired, buildApprovalCard(expired.approvalCard), n.role, true); }
             catch (error) { console.error(`审批过期卡更新失败：${error.message}`); }
             throw Error(parsed.message);
@@ -1792,15 +1811,17 @@ export function createPackageEngine({
             riskLevel: spec.riskLevel, before: parsed.before, after: parsed.after,
             reason: parsed.reason, feedback: parsed.reason,
           };
-          await appendEvalFeedback(root, {
+          const feedbackEntry = {
             kind: parsed.kind, projectId: p.id, packageId: spec.packageId,
             stage: p.stage, nodeId: n.id, approvalId: spec.approvalId,
             checkpointId: spec.checkpointId, riskLevel: spec.riskLevel,
+            action: parsed.action,
             before: parsed.before, after: parsed.after, reason: parsed.reason,
             actor, source,
-          });
+          };
           const settled = copy(p);
           (settled.approvals ||= []).push(decision);
+          (settled.pendingEvalFeedback ||= []).push(feedbackEntry);
           settled.approvalCard.status = { approve: "approved", modify: "modified", reject: "rejected" }[parsed.action];
           settled.approvalCard.settledBy = actor;
           settled.approvalCard.settledReason = parsed.reason;
@@ -1819,6 +1840,8 @@ export function createPackageEngine({
           settled.cardId = randomUUID();
           settled.cardSent = false;
           await save(p.id, undefined, settled);
+          try { await flushPendingEvalFeedback(settled); }
+          catch (error) { console.error(`审批决定反馈写入失败：${error.message}`); }
           try { await send(settled, buildApprovalCard(settled.approvalCard), n.role, true); }
           catch (error) { console.error(`审批结单卡更新失败：${error.message}`); }
           try {

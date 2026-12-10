@@ -100,9 +100,9 @@ const actionValue = (p, action) => ({
   approvalId: p.approvalCard.approvalId, checkpointId: p.approvalCard.checkpointId,
   riskLevel: p.approvalCard.riskLevel, expiresAt: p.approvalCard.expiresAt,
 });
-const press = (engine, p, action, formValue = {}) => engine.action({
+const press = (engine, p, action, formValue = {}, actor = '试点负责人') => engine.action({
   chatId: p.chatId, value: actionValue(p, action), formValue,
-  actor: '试点负责人', source: 'local',
+  actor, source: 'local',
 });
 const feedback = async root => (await readFile(path.join(root, 'data/eval-feedback.jsonl'), 'utf8'))
   .trim().split('\n').map(line => JSON.parse(line));
@@ -186,30 +186,65 @@ test('confirm settles card, records approval and feedback once, then advances', 
   assert.equal((await feedback(root)).length, 1);
 }));
 
-test('failed state commit leaves approval waiting and crash retry deduplicates checkpoint feedback', async () => fixture(async root => {
+test('failed state commit writes no feedback; a different approver and action can retry', async () => fixture(async root => {
   const { engine, project, make } = await setup(root);
   const db = new DatabaseSync(path.join(root, 'data/package-projects.sqlite'));
   try {
     db.exec("CREATE TRIGGER fail_approval_save BEFORE UPDATE ON projects BEGIN SELECT RAISE(ABORT, 'simulated save failure'); END");
-    await assert.rejects(press(engine, project, 'confirm'), /simulated save failure/);
+    await assert.rejects(press(engine, project, 'confirm', {}, '审批人 A'), /simulated save failure/);
     const unchanged = await engine.get(project.id);
     assert.equal(unchanged.stage, 'scope');
     assert.equal(unchanged.approvalCard.status, 'waiting');
     assert.equal(unchanged.approvals?.length || 0, 0);
-    assert.equal((await feedback(root)).length, 1);
+    await assert.rejects(readFile(path.join(root, 'data/eval-feedback.jsonl'), 'utf8'), { code: 'ENOENT' });
     db.exec('DROP TRIGGER fail_approval_save');
     const restarted = make();
     const recovered = await restarted.get(project.id);
     assert.equal(recovered.approvalCard.checkpointId, project.approvalCard.checkpointId);
     assert.equal(recovered.approvalCard.status, 'waiting');
-    await press(restarted, recovered, 'confirm');
+    await press(restarted, recovered, 'modify', { modified_value: '500', feedback_note: '先试点' }, '审批人 B');
     const next = await restarted.waitForIdle(project.id);
     assert.equal(next.stage, 'accept');
     assert.equal(next.approvals.length, 1);
-    assert.equal((await feedback(root)).length, 1);
+    const approvals = JSON.parse(await readFile(path.join(root, 'workspace', project.id, 'context/approvals.json'), 'utf8'));
+    const rows = await feedback(root);
+    assert.equal(approvals.length, 1);
+    assert.equal(rows.length, 1);
+    assert.equal(approvals[0].actor, '审批人 B');
+    assert.equal(rows[0].actor, approvals[0].actor);
+    assert.equal(approvals[0].action, 'modify');
+    assert.equal(rows[0].action, approvals[0].action);
+    assert.deepEqual(rows[0].after, approvals[0].after);
   } finally {
     try { db.exec('DROP TRIGGER IF EXISTS fail_approval_save'); } finally { db.close(); }
   }
+}));
+
+test('feedback outbox survives post-commit JSONL failure and flushes once on restart', async () => fixture(async root => {
+  const { engine, project, make } = await setup(root);
+  const logPath = path.join(root, 'data/eval-feedback.jsonl');
+  await mkdir(logPath);
+  await press(engine, project, 'modify', { modified_value: '500', feedback_note: '恢复后记录' }, '审批人 A');
+  const committed = await engine.waitForIdle(project.id);
+  assert.equal(committed.stage, 'accept');
+  assert.equal(committed.approvalCard.status, 'modified');
+  assert.equal(committed.pendingEvalFeedback.length, 1);
+  const canonical = committed.pendingEvalFeedback[0];
+  assert.equal(canonical.actor, '审批人 A');
+  assert.equal(canonical.checkpointId, project.approvalCard.checkpointId);
+  await rm(logPath, { recursive: true });
+  const restarted = make();
+  const recovered = await restarted.get(project.id);
+  assert.deepEqual(recovered.pendingEvalFeedback, []);
+  const rows = await feedback(root);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].checkpointId, canonical.checkpointId);
+  assert.equal(rows[0].actor, canonical.actor);
+  assert.equal(rows[0].action, canonical.action);
+  assert.deepEqual(rows[0].after, canonical.after);
+  const again = make();
+  await again.get(project.id);
+  assert.equal((await feedback(root)).length, 1);
 }));
 
 test('recorder failure after durable approval commit cannot strand a settled gate', async () => fixture(async root => {
