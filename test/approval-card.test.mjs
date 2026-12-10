@@ -7,6 +7,7 @@ import {
   DEFAULT_REJECT_REASONS,
   buildApprovalCard,
   parseApprovalAction,
+  validateApprovalParamDiff,
 } from '../src/packages/approval-card.mjs';
 import {
   appendEvalFeedback,
@@ -52,6 +53,35 @@ const BASE_SPEC = {
   previewUrl: 'http://127.0.0.1:4871/p/proj-growth-01/preview',
   now: BASE_NOW,
 };
+
+test('paramDiff validator and action parser reject ambiguous fields and unsafe numeric bounds', () => {
+  const invalidDiffs = [
+    [{ before: 100, after: 1000 }, { field: 'store_count', before: 1, after: 10, editable: true }],
+    [{ field: 'daily_budget', before: 100, after: 1000, editable: true }, { field: 'store_count', before: 1, after: 10, editable: true }],
+    [{ before: 100, after: 1000 }],
+    { field: 'daily_budget', before: 100, after: 1000, min: '500' },
+    { field: 'daily_budget', before: 100, after: 1000, max: '1500' },
+    { field: 'daily_budget', before: 100, after: 1000, min: NaN },
+    { field: 'daily_budget', before: 100, after: 1000, max: Infinity },
+    { field: 'daily_budget', before: 100, after: 1000, min: 900, max: 500 },
+    { field: 'daily_budget', before: 100, after: { wrong_field: 1000 } },
+  ];
+  for (const paramDiff of invalidDiffs) {
+    assert.throws(() => validateApprovalParamDiff(paramDiff), /审批参数/);
+    const parsed = parseApprovalAction({
+      value: { action: 'package_modify', approvalId: BASE_SPEC.approvalId, projectId: BASE_SPEC.projectId },
+      formValue: { modified_value: '500' },
+      cardSpec: { ...BASE_SPEC, paramDiff },
+      now: BASE_NOW,
+    });
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.code, 'INVALID_PARAM_DIFF');
+    assert.match(parsed.message, /审批参数/);
+  }
+  assert.equal(validateApprovalParamDiff([{
+    field: 'daily_budget', before: 100, after: 1000, min: 100, max: 1500,
+  }]).targetField, 'daily_budget');
+});
 
 test('buildApprovalCard renders Feishu Card 2.0 with all 4 mandatory HITL elements and form actions', () => {
   const card = buildApprovalCard(BASE_SPEC);

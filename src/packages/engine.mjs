@@ -51,7 +51,7 @@ import { createProjectState } from "./project-state.mjs";
 import { createDiscussionSync } from "../projects/discussion.mjs";
 import { transitionEvents } from "./project-events.mjs";
 import { eventContext, recentDiscussion, taskBrief } from "./context.mjs";
-import { buildApprovalCard, parseApprovalAction, DEFAULT_REJECT_REASONS } from "./approval-card.mjs";
+import { buildApprovalCard, parseApprovalAction, validateApprovalParamDiff, DEFAULT_REJECT_REASONS } from "./approval-card.mjs";
 import { appendEvalFeedback } from "./eval-feedback.mjs";
 import { packageArtifactPreviewPath } from "../preview.mjs";
 
@@ -182,14 +182,18 @@ export function createPackageEngine({
       stateStore.put(state.projects.find((p) => p.id === id));
     for (const p of state.projects) persisted.set(p.id, copy(p));
   })();
-  const save = (projectId, requestId) => {
-    const project = copy(state.projects.find((p) => p.id === projectId));
+  const save = (projectId, requestId, replacement) => {
+    const project = copy(replacement ?? state.projects.find((p) => p.id === projectId));
     const request = requestId ? copy(state.requests[requestId]) : null;
     const task = writes.then(async () => {
       const events = transitionEvents(persisted.get(projectId), project)
         .map(event => ({ ...event, key: randomUUID() }));
       stateStore.put(project, requestId, request, events);
       persisted.set(projectId, project);
+      if (replacement) {
+        const index = state.projects.findIndex((item) => item.id === projectId);
+        state.projects[index] = replacement;
+      }
       try {
         changeFeed?.publish("project", projectId);
       } catch (error) {
@@ -603,6 +607,7 @@ export function createPackageEngine({
         const evidence = JSON.parse(await readFile(filePath, "utf8"));
         if (!evidence || typeof evidence !== "object" || Array.isArray(evidence))
           throw Error("审批依据必须是 JSON 对象");
+        validateApprovalParamDiff(evidence.paramDiff);
         p.approvalCard = {
           projectId: p.id,
           packageId: pack.manifest.id,
@@ -1140,6 +1145,13 @@ export function createPackageEngine({
     const pack = await packFor(p);
     p.busy = true;
     try {
+      if (p.approvalContextPending) {
+        await sync(p);
+        if (p.lastApprovalDecision?.checkpointId === p.approvalCard?.checkpointId)
+          await atomicJson(path.join(dir(p), "context/last-approval-decision.json"), p.lastApprovalDecision);
+        p.approvalContextPending = false;
+        await save(p.id);
+      }
       while (true) {
         const node = nodeFor(pack, p);
         if (!node) throw Error("工作流节点不存在");
@@ -1705,6 +1717,15 @@ export function createPackageEngine({
             await issue(p, pack);
             return { ok: true };
           }
+          if (p.approvalContextPending) {
+            p.retryError = p.error;
+            p.error = null;
+            p.busy = true;
+            p.cardId = randomUUID();
+            await save(p.id);
+            launch(p);
+            return { ok: true };
+          }
           if (!p.error && p.cardSent) throw Error("当前无需重试");
           if (
             (n.type === "gate" && p.reviewMode !== "auto") ||
@@ -1746,18 +1767,19 @@ export function createPackageEngine({
           const source = event.source === "feishu" ? "feishu-card" : "workbench";
           const actor = event.actor || "确认人";
           if (parsed.code === "EXPIRED") {
-            spec.status = "expired";
-            spec.settledBy = "系统";
-            spec.settledReason = parsed.message;
-            p.error = parsed.message;
-            await save(p.id);
             await appendEvalFeedback(root, {
               kind: "approval-expired", projectId: p.id, packageId: spec.packageId,
               stage: p.stage, nodeId: n.id, approvalId: spec.approvalId,
               checkpointId: spec.checkpointId, riskLevel: spec.riskLevel,
               before: null, after: null, reason: parsed.message, actor: "系统", source,
             });
-            try { await send(p, buildApprovalCard(spec), n.role, true); }
+            const expired = copy(p);
+            expired.approvalCard.status = "expired";
+            expired.approvalCard.settledBy = "系统";
+            expired.approvalCard.settledReason = parsed.message;
+            expired.error = parsed.message;
+            await save(p.id, undefined, expired);
+            try { await send(expired, buildApprovalCard(expired.approvalCard), n.role, true); }
             catch (error) { console.error(`审批过期卡更新失败：${error.message}`); }
             throw Error(parsed.message);
           }
@@ -1770,8 +1792,6 @@ export function createPackageEngine({
             riskLevel: spec.riskLevel, before: parsed.before, after: parsed.after,
             reason: parsed.reason, feedback: parsed.reason,
           };
-          if (parsed.action === "modify")
-            await atomicJson(path.join(dir(p), "context/last-approval-decision.json"), decision);
           await appendEvalFeedback(root, {
             kind: parsed.kind, projectId: p.id, packageId: spec.packageId,
             stage: p.stage, nodeId: n.id, approvalId: spec.approvalId,
@@ -1779,29 +1799,35 @@ export function createPackageEngine({
             before: parsed.before, after: parsed.after, reason: parsed.reason,
             actor, source,
           });
-          (p.approvals ||= []).push(decision);
-          spec.status = { approve: "approved", modify: "modified", reject: "rejected" }[parsed.action];
-          spec.settledBy = actor;
-          spec.settledReason = parsed.reason;
-          if (parsed.action === "modify") spec.settledValue = parsed.after;
-          p.feedback = parsed.action === "reject" ? parsed.reason : "";
-          await save(p.id);
-          await record(p, {
-            kind: "action_result", accepted: true, ...decision,
-            text: parsed.reason,
-          });
-          try { await send(p, buildApprovalCard(spec), n.role, true); }
-          catch (error) { console.error(`审批结单卡更新失败：${error.message}`); }
+          const settled = copy(p);
+          (settled.approvals ||= []).push(decision);
+          settled.approvalCard.status = { approve: "approved", modify: "modified", reject: "rejected" }[parsed.action];
+          settled.approvalCard.settledBy = actor;
+          settled.approvalCard.settledReason = parsed.reason;
+          if (parsed.action === "modify") {
+            settled.approvalCard.settledValue = parsed.after;
+            settled.lastApprovalDecision = decision;
+          }
+          settled.approvalContextPending = true;
+          settled.feedback = parsed.action === "reject" ? parsed.reason : "";
           if (parsed.action !== "reject")
-            p.completedNodes = [...new Set([...(p.completedNodes || []), n.id])];
-          p.stage = parsed.action === "reject" ? n.reject : n.next;
-          p.plan = null;
-          p.entered = false;
-          p.busy = true;
-          p.cardId = randomUUID();
-          p.cardSent = false;
-          await save(p.id);
-          launch(p);
+            settled.completedNodes = [...new Set([...(settled.completedNodes || []), n.id])];
+          settled.stage = parsed.action === "reject" ? n.reject : n.next;
+          settled.plan = null;
+          settled.entered = false;
+          settled.busy = true;
+          settled.cardId = randomUUID();
+          settled.cardSent = false;
+          await save(p.id, undefined, settled);
+          try { await send(settled, buildApprovalCard(settled.approvalCard), n.role, true); }
+          catch (error) { console.error(`审批结单卡更新失败：${error.message}`); }
+          try {
+            await recorder?.add(settled.chatId, {
+              projectId: settled.id, kind: "action_result", accepted: true,
+              ...decision, text: parsed.reason,
+            });
+          } catch (error) { console.error(`审批动作记录失败：${error.message}`); }
+          launch(settled);
           return { ok: true };
         }
         if (

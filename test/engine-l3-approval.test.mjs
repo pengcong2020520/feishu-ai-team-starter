@@ -4,6 +4,7 @@ import { cp, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 import { workflowSchema, validateDefinition } from '../src/packages/schema.mjs';
 import { installPackage } from '../src/packages/store.mjs';
 import { createPackageEngine } from '../src/packages/engine.mjs';
@@ -46,7 +47,10 @@ async function sourcePackage(root) {
   await writeFile(workflowPath, JSON.stringify(workflow));
   return { source, manifest, workflow };
 }
-async function setup(root, { reviewMode = 'workflow', previewBase, gateMode = 'structured' } = {}) {
+async function setup(root, {
+  reviewMode = 'workflow', previewBase, gateMode = 'structured',
+  approvalEvidence = evidence, failActionRecord = false,
+} = {}) {
   const { source, workflow } = await sourcePackage(root);
   if (gateMode !== 'structured') {
     const gate = workflow.nodes.find(node => node.id === 'scope');
@@ -57,7 +61,13 @@ async function setup(root, { reviewMode = 'workflow', previewBase, gateMode = 's
     await writeFile(path.join(source, 'collaboration/workflow.json'), JSON.stringify(workflow));
   }
   const lock = await installPackage(source, root);
-  const recorder = createRecorder(root);
+  const baseRecorder = createRecorder(root);
+  const recorder = failActionRecord ? {
+    ...baseRecorder,
+    add: (chatId, row) => row.kind === 'action_result' && row.approvalId
+      ? Promise.reject(Error('simulated recorder failure'))
+      : baseRecorder.add(chatId, row),
+  } : baseRecorder;
   const agent = async args => {
     if (args.outputSchema?.properties?.artifacts) return fakeDelivery(args);
     for (const skill of args.definition.skills)
@@ -66,7 +76,7 @@ async function setup(root, { reviewMode = 'workflow', previewBase, gateMode = 's
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, '# 简报\n目标、事实、待确认事项。');
     if (args.role === 'writer') {
-      await writeFile(path.join(args.projectDir, 'drafts/decision.json'), JSON.stringify(evidence));
+      await writeFile(path.join(args.projectDir, 'drafts/decision.json'), JSON.stringify(approvalEvidence));
       await writeFile(path.join(args.projectDir, 'drafts/page.html'), '<!doctype html><title>方案预览</title>');
       if (gateMode === 'questions') {
         await mkdir(path.join(args.projectDir, 'docs'), { recursive: true });
@@ -175,6 +185,90 @@ test('confirm settles card, records approval and feedback once, then advances', 
   await assert.rejects(press(engine, project, 'confirm'), /过期|已处理/);
   assert.equal((await feedback(root)).length, 1);
 }));
+
+test('failed state commit leaves approval waiting and crash retry deduplicates checkpoint feedback', async () => fixture(async root => {
+  const { engine, project, make } = await setup(root);
+  const db = new DatabaseSync(path.join(root, 'data/package-projects.sqlite'));
+  try {
+    db.exec("CREATE TRIGGER fail_approval_save BEFORE UPDATE ON projects BEGIN SELECT RAISE(ABORT, 'simulated save failure'); END");
+    await assert.rejects(press(engine, project, 'confirm'), /simulated save failure/);
+    const unchanged = await engine.get(project.id);
+    assert.equal(unchanged.stage, 'scope');
+    assert.equal(unchanged.approvalCard.status, 'waiting');
+    assert.equal(unchanged.approvals?.length || 0, 0);
+    assert.equal((await feedback(root)).length, 1);
+    db.exec('DROP TRIGGER fail_approval_save');
+    const restarted = make();
+    const recovered = await restarted.get(project.id);
+    assert.equal(recovered.approvalCard.checkpointId, project.approvalCard.checkpointId);
+    assert.equal(recovered.approvalCard.status, 'waiting');
+    await press(restarted, recovered, 'confirm');
+    const next = await restarted.waitForIdle(project.id);
+    assert.equal(next.stage, 'accept');
+    assert.equal(next.approvals.length, 1);
+    assert.equal((await feedback(root)).length, 1);
+  } finally {
+    try { db.exec('DROP TRIGGER IF EXISTS fail_approval_save'); } finally { db.close(); }
+  }
+}));
+
+test('recorder failure after durable approval commit cannot strand a settled gate', async () => fixture(async root => {
+  const { engine, project } = await setup(root, { failActionRecord: true });
+  await press(engine, project, 'confirm');
+  const next = await engine.waitForIdle(project.id);
+  assert.equal(next.stage, 'accept');
+  assert.equal(next.approvalCard.status, 'approved');
+  assert.equal(next.approvalContextPending, false);
+  assert.equal(JSON.parse(await readFile(path.join(root, 'workspace', project.id, 'context/approvals.json'))).length, 1);
+  assert.equal((await feedback(root)).length, 1);
+}));
+
+test('context write failure after approval commit resumes from new stage on retry', async () => fixture(async root => {
+  const { engine, project } = await setup(root);
+  const approvalsPath = path.join(root, 'workspace', project.id, 'context/approvals.json');
+  await rm(approvalsPath);
+  await mkdir(approvalsPath);
+  await press(engine, project, 'confirm');
+  const interrupted = await engine.waitForIdle(project.id);
+  assert.equal(interrupted.stage, 'review');
+  assert.equal(interrupted.approvalCard.status, 'approved');
+  assert.equal(interrupted.approvalContextPending, true);
+  assert.equal(interrupted.approvals.length, 1);
+  await rm(approvalsPath, { recursive: true });
+  await engine.action({
+    chatId: project.chatId,
+    value: { action: 'package_retry', projectId: project.id, stage: interrupted.stage, cardId: interrupted.cardId },
+    actor: '试点负责人', source: 'local',
+  });
+  const resumed = await engine.waitForIdle(project.id);
+  assert.equal(resumed.stage, 'accept');
+  assert.equal(resumed.approvalContextPending, false);
+  assert.equal(JSON.parse(await readFile(approvalsPath, 'utf8')).length, 1);
+  assert.equal((await feedback(root)).length, 1);
+}));
+
+test('malformed approval diffs fail before issue and leave no actionable card', async () => {
+  const invalidDiffs = [
+    [{ before: 100, after: 1000 }, { field: 'store_count', before: 1, after: 10, editable: true }],
+    [{ field: 'daily_budget', before: 100, after: 1000, editable: true }, { field: 'store_count', before: 1, after: 10, editable: true }],
+    [{ before: 100, after: 1000 }],
+    { field: 'daily_budget', before: 100, after: 1000, min: '500' },
+    { field: 'daily_budget', before: 100, after: 1000, min: NaN },
+    { field: 'daily_budget', before: 100, after: 1000, max: Infinity },
+    { field: 'daily_budget', before: 100, after: 1000, min: 900, max: 500 },
+    { field: 'daily_budget', before: 100, after: { wrong_field: 1000 } },
+  ];
+  for (const paramDiff of invalidDiffs) await fixture(async root => {
+    const { engine, project, recorder } = await setup(root, {
+      approvalEvidence: { ...evidence, paramDiff },
+    });
+    assert.match(project.error, /审批参数/);
+    assert.equal(project.approvalCard ?? null, null);
+    const card = (await recorder.list(project.chatId)).findLast(row => row.kind === 'card');
+    assert.equal(card.card.buttons.some(button => button.value?.action === 'package_modify'), false);
+    assert.equal((await engine.get(project.id)).stage, 'scope');
+  });
+});
 
 test('modify validates bounds, persists exact decision for downstream work and rejects duplicate click', async () => fixture(async root => {
   const { engine, project, recorder } = await setup(root);
