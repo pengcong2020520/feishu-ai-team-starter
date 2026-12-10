@@ -89,6 +89,13 @@ export async function packageHttp({ req, res, url, root, flow, feishu, recorder,
     if (url.pathname === '/api/packages/documents') { reply(200, await engine.syncDocuments({ chatId: data.chatId, ...event })); return true; }
     if (url.pathname === '/api/packages/action') {
       if (data.feedback !== undefined && (typeof data.feedback !== 'string' || data.feedback.length > 4000)) throw Error('修改意见过长');
+      if (['package_confirm', 'package_modify', 'package_reject'].includes(data.value?.action) && data.formValue !== undefined) {
+        const form = data.formValue;
+        if (!form || typeof form !== 'object' || Array.isArray(form)) throw Error('审批表单格式无效');
+        const limits = { modified_value: 120, reject_reason: 120, feedback_note: 4000 };
+        for (const [key, value] of Object.entries(form))
+          if (!Object.hasOwn(limits, key) || typeof value !== 'string' || value.length > limits[key]) throw Error('审批表单格式无效');
+      }
       reply(200, await (data.value?.action === 'package_start' ? flow.packageLobby : engine).action({ chatId: data.chatId, value: data.value, formValue: data.formValue, feedback: data.feedback, ...event })); return true;
     }
     if (url.pathname === '/api/packages/message') {

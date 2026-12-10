@@ -281,6 +281,8 @@ export function buildApprovalCard(spec = {}) {
       checkpointId,
       riskLevel,
       expiresAt,
+      ...(spec.stage ? { stage: String(spec.stage) } : {}),
+      ...(spec.cardId ? { cardId: String(spec.cardId) } : {}),
     });
 
     bodyElements.push({ tag: 'hr' });

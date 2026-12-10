@@ -15,7 +15,7 @@ import {
   projectCardTitle,
   linkLabel,
 } from "../project-labels.mjs";
-import { open, readFile, writeFile, rename, rm } from "node:fs/promises";
+import { open, readFile, writeFile, rename, rm, stat } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
@@ -51,6 +51,9 @@ import { createProjectState } from "./project-state.mjs";
 import { createDiscussionSync } from "../projects/discussion.mjs";
 import { transitionEvents } from "./project-events.mjs";
 import { eventContext, recentDiscussion, taskBrief } from "./context.mjs";
+import { buildApprovalCard, parseApprovalAction, DEFAULT_REJECT_REASONS } from "./approval-card.mjs";
+import { appendEvalFeedback } from "./eval-feedback.mjs";
+import { packageArtifactPreviewPath } from "../preview.mjs";
 
 const automaticReviewPolicy =
   "本项目创建者已选择平台自动审核模式：工作流的非问答确认关口由独立自动审核执行，审核通过后由平台写入 source=auto-review 的正式关口记录。这是已获授权的执行模式，不是跳过关口。包内一般的“等待用户/真人确认”措辞在这些关口按本模式执行；专业内容要求、问答补充、文件契约及对外发布授权不变。不能仅因缺少人工点击而拒绝合格交付，也不能假称真人已阅读。只有实际内容/依据不足才拒绝。";
@@ -121,6 +124,7 @@ export function createPackageEngine({
   changeFeed,
   bindings = () => ({}),
   workbenchBase = "http://127.0.0.1:4870",
+  previewBase = "http://127.0.0.1:4871",
 } = {}) {
   const stateStore = createProjectState(root);
   const syncDiscussion = createDiscussionSync({ root, recorder });
@@ -207,6 +211,21 @@ export function createPackageEngine({
     state.projects.find((p) => p.id === id || p.chatId === id);
   const dir = (p) => path.join(root, "workspace", p.id);
   const packFor = (p) => lockedPackage(root, p.package);
+  const previewUrl = (p, artifact) =>
+    new URL(packageArtifactPreviewPath(p.id, artifact.id), previewBase).toString();
+  async function readyHtmlPreviews(p, pack) {
+    const links = [];
+    for (const artifact of pack.manifest.artifacts) {
+      if (artifact.format !== "html" || !artifact.path.endsWith(".html")) continue;
+      try {
+        await safeFile(dir(p), artifact.path);
+        links.push({ id: artifact.id, name: artifact.name, url: previewUrl(p, artifact) });
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+    }
+    return links;
+  }
   // A dashboard snapshot may be requested for every SSE update. The package
   // is immutable, so coalesce read-only loads; actions still call packFor and
   // verify every file against the project's lock before changing state.
@@ -549,6 +568,11 @@ export function createPackageEngine({
         label: `飞书 · ${documentLabel(pack, d).slice(0, 20)}`,
         url: d.url,
       }));
+    const htmlPreviews = n.type === "gate" ? await readyHtmlPreviews(p, pack) : [];
+    const previewLinks = htmlPreviews.map((item) => ({
+      label: `预览 · ${item.name.slice(0, 20)}`,
+      url: item.url,
+    }));
     const application = pack.manifest.application
       ? await applicationView(dir(p))
       : null;
@@ -569,7 +593,45 @@ export function createPackageEngine({
             botFor(p, role),
           )
         : "";
-    if (!p.error && !p.pendingReview && n.type === "gate" && n.questions) {
+    if (n.type === "gate" && n.approvalArtifact && !p.pendingReview &&
+        (!p.error || p.approvalCard?.status === "expired")) {
+      if (!p.approvalCard || p.approvalCard.nodeId !== n.id ||
+          !["waiting", "expired"].includes(p.approvalCard.status)) {
+        const artifact = pack.manifest.artifacts.find((item) => item.id === n.approvalArtifact);
+        const filePath = await safeFile(dir(p), artifact.path);
+        if ((await stat(filePath)).size > 2 * 1024 * 1024) throw Error("审批依据 JSON 过大");
+        const evidence = JSON.parse(await readFile(filePath, "utf8"));
+        if (!evidence || typeof evidence !== "object" || Array.isArray(evidence))
+          throw Error("审批依据必须是 JSON 对象");
+        p.approvalCard = {
+          projectId: p.id,
+          packageId: pack.manifest.id,
+          nodeId: n.id,
+          approvalId: randomUUID(),
+          checkpointId: randomUUID(),
+          stage: p.stage,
+          cardId: p.cardId,
+          title: evidence.title || n.name,
+          riskLevel: n.riskLevel || "L1",
+          triggerEvidence: evidence.triggerEvidence,
+          paramDiff: evidence.paramDiff,
+          impactScope: evidence.impactScope,
+          stopLossRule: evidence.stopLossRule,
+          rollbackPlan: evidence.rollbackPlan,
+          rejectReasons: [...DEFAULT_REJECT_REASONS],
+          expiresAt: new Date(Date.now() + (n.expiresHours ?? 12) * 3600_000).toISOString(),
+          previewUrl: htmlPreviews[0]?.url,
+          status: "waiting",
+        };
+        await save(p.id);
+      } else if (p.approvalCard.cardId !== p.cardId) {
+        p.approvalCard.cardId = p.cardId;
+        await save(p.id);
+      }
+      card = buildApprovalCard(p.approvalCard);
+      for (const item of htmlPreviews.slice(1))
+        card.body.elements.push({ tag: "markdown", content: `预览产物 ${item.id}：[打开预览](${item.url})` });
+    } else if (!p.error && !p.pendingReview && n.type === "gate" && n.questions) {
       const questions = JSON.parse(
         await readFile(path.join(dir(p), "docs/questions.json"), "utf8"),
       );
@@ -583,6 +645,8 @@ export function createPackageEngine({
       card.body.elements[0].elements.find(
         (e) => e.tag === "button",
       ).behaviors[0].value = value(p, "answer");
+      for (const item of htmlPreviews)
+        card.body.elements.push({ tag: "markdown", content: `预览产物 ${item.id}：[打开预览](${item.url})` });
     } else {
       const buttons = p.error
         ? [
@@ -664,6 +728,7 @@ export function createPackageEngine({
         buttons,
         links: [
           ...documentLinks,
+          ...previewLinks,
           { label: "打开项目工作台", url: `${workbenchBase}/teams#${p.id}` },
         ],
       });
@@ -1082,6 +1147,8 @@ export function createPackageEngine({
           node.type === "gate" &&
           !node.questions &&
           !node.release &&
+          node.riskLevel !== "L3" &&
+          !node.approvalArtifact &&
           p.reviewMode === "auto"
         ) {
           const tasks = p.lastReviewTasks || [];
@@ -1630,6 +1697,14 @@ export function createPackageEngine({
           return { ok: true };
         }
         if (action === "retry") {
+          if (n.type === "gate" && p.approvalCard?.status === "expired") {
+            p.approvalCard = null;
+            p.error = null;
+            p.cardId = randomUUID();
+            await save(p.id);
+            await issue(p, pack);
+            return { ok: true };
+          }
           if (!p.error && p.cardSent) throw Error("当前无需重试");
           if (
             (n.type === "gate" && p.reviewMode !== "auto") ||
@@ -1646,6 +1721,87 @@ export function createPackageEngine({
             await save(p.id);
             launch(p);
           }
+          return { ok: true };
+        }
+        if (n.type === "gate" && n.approvalArtifact && p.approvalCard &&
+            ["confirm", "modify", "reject"].includes(action)) {
+          const spec = p.approvalCard;
+          if (spec.status !== "waiting") throw Error("这张审批卡已处理，请使用当前项目的新卡片");
+          if (p.error || p.pendingReview) throw Error("当前关口尚不能审批");
+          if (v.packageId !== spec.packageId || v.nodeId !== spec.nodeId ||
+              v.approvalId !== spec.approvalId || v.checkpointId !== spec.checkpointId)
+            throw Error("审批单编号不匹配，已拒绝本次操作");
+          const form = event.formValue ?? {};
+          if (!form || typeof form !== "object" || Array.isArray(form) ||
+              Object.entries(form).some(([key, item]) =>
+                !["modified_value", "reject_reason", "feedback_note"].includes(key) ||
+                typeof item !== "string" || item.length > 4000))
+            throw Error("审批表单格式无效");
+          const parsed = parseApprovalAction({
+            value: { ...v, riskLevel: spec.riskLevel, expiresAt: spec.expiresAt },
+            formValue: form,
+            cardSpec: spec,
+            now: Date.now(),
+          });
+          const source = event.source === "feishu" ? "feishu-card" : "workbench";
+          const actor = event.actor || "确认人";
+          if (parsed.code === "EXPIRED") {
+            spec.status = "expired";
+            spec.settledBy = "系统";
+            spec.settledReason = parsed.message;
+            p.error = parsed.message;
+            await save(p.id);
+            await appendEvalFeedback(root, {
+              kind: "approval-expired", projectId: p.id, packageId: spec.packageId,
+              stage: p.stage, nodeId: n.id, approvalId: spec.approvalId,
+              checkpointId: spec.checkpointId, riskLevel: spec.riskLevel,
+              before: null, after: null, reason: parsed.message, actor: "系统", source,
+            });
+            try { await send(p, buildApprovalCard(spec), n.role, true); }
+            catch (error) { console.error(`审批过期卡更新失败：${error.message}`); }
+            throw Error(parsed.message);
+          }
+          if (!parsed.ok) throw Error(parsed.message);
+          const decision = {
+            id: randomUUID(), at: new Date().toISOString(), stage: p.stage,
+            action: parsed.action === "approve" ? "confirm" : parsed.action,
+            actor, source: event.source || "unspecified",
+            approvalId: spec.approvalId, checkpointId: spec.checkpointId,
+            riskLevel: spec.riskLevel, before: parsed.before, after: parsed.after,
+            reason: parsed.reason, feedback: parsed.reason,
+          };
+          if (parsed.action === "modify")
+            await atomicJson(path.join(dir(p), "context/last-approval-decision.json"), decision);
+          await appendEvalFeedback(root, {
+            kind: parsed.kind, projectId: p.id, packageId: spec.packageId,
+            stage: p.stage, nodeId: n.id, approvalId: spec.approvalId,
+            checkpointId: spec.checkpointId, riskLevel: spec.riskLevel,
+            before: parsed.before, after: parsed.after, reason: parsed.reason,
+            actor, source,
+          });
+          (p.approvals ||= []).push(decision);
+          spec.status = { approve: "approved", modify: "modified", reject: "rejected" }[parsed.action];
+          spec.settledBy = actor;
+          spec.settledReason = parsed.reason;
+          if (parsed.action === "modify") spec.settledValue = parsed.after;
+          p.feedback = parsed.action === "reject" ? parsed.reason : "";
+          await save(p.id);
+          await record(p, {
+            kind: "action_result", accepted: true, ...decision,
+            text: parsed.reason,
+          });
+          try { await send(p, buildApprovalCard(spec), n.role, true); }
+          catch (error) { console.error(`审批结单卡更新失败：${error.message}`); }
+          if (parsed.action !== "reject")
+            p.completedNodes = [...new Set([...(p.completedNodes || []), n.id])];
+          p.stage = parsed.action === "reject" ? n.reject : n.next;
+          p.plan = null;
+          p.entered = false;
+          p.busy = true;
+          p.cardId = randomUUID();
+          p.cardSent = false;
+          await save(p.id);
+          launch(p);
           return { ok: true };
         }
         if (
@@ -2414,6 +2570,8 @@ export function createPackageEngine({
                   name: artifactLabel(pack, { artifactId: a.id, name: a.name }),
                   title: /^#\s+(.+)$/m.exec(file.text)?.[1]?.slice(0, 160),
                   format: a.format,
+                  ...(a.format === "html" && a.path.endsWith(".html")
+                    ? { previewUrl: previewUrl(p, a) } : {}),
                   updatedAt: file.updatedAt,
                   role: writer,
                   task: history?.task,
@@ -2464,6 +2622,13 @@ export function createPackageEngine({
               retryRole: n.role,
               approval: n.approval,
               artifacts,
+              artifactPreviews: artifacts.filter((a) => a.previewUrl)
+                .map(({ id, name, previewUrl }) => ({
+                  id, name: pack.manifest.artifacts.find((item) => item.id === id)?.name || name,
+                  url: previewUrl,
+                })),
+              approvalCard: n.type === "gate" && p.approvalCard?.nodeId === n.id &&
+                !p.pendingReview ? copy(p.approvalCard) : null,
               currentActions: p.error
                 ? [
                     "retry",
@@ -2479,7 +2644,7 @@ export function createPackageEngine({
                     : n.type === "gate"
                       ? n.questions
                         ? ["answer"]
-                        : ["confirm", ...(n.reject ? ["reject"] : [])]
+                        : ["confirm", ...(n.approvalArtifact ? ["modify"] : []), ...(n.reject ? ["reject"] : [])]
                       : [],
               questions:
                 n.questions === true

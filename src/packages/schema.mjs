@@ -34,11 +34,16 @@ export const workflowSchema = z.object({
   relations: z.array(z.object({ from: identifier, to: identifier, kind: z.enum(['dispatch', 'handoff', 'review', 'synthesize']) }).strict()).min(1),
   nodes: z.array(z.discriminatedUnion('type', [
     z.object({ id: identifier, name: text, type: z.literal('task'), ...task, next: identifier, questions: identifier.optional(), route: z.object({ artifact: identifier, field: identifier, cases: z.record(identifier, identifier) }).strict().optional() }).strict(),
-    z.object({ id: identifier, name: text, type: z.literal('gate'), role: identifier, approval: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/), next: identifier, reject: identifier.optional(), questions: z.boolean().default(false), release: z.boolean().default(false) }).strict(),
+    z.object({ id: identifier, name: text, type: z.literal('gate'), role: identifier, approval: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/), next: identifier, reject: identifier.optional(), questions: z.boolean().default(false), release: z.boolean().default(false), approvalArtifact: identifier.optional(), riskLevel: z.enum(['L0', 'L1', 'L2', 'L3']).optional(), expiresHours: z.number().min(1).max(168).optional() }).strict(),
     z.object({ id: identifier, name: text, type: z.literal('plan'), role: identifier, skills: list(identifier), prompt: text, tasks: z.array(catalogueTask).min(1).max(30), required: z.array(identifier).min(1), final: identifier, next: identifier }).strict(),
     z.object({ id: identifier, name: text, type: z.literal('done') }).strict(),
   ])).min(2).max(60),
-}).strict();
+}).strict().superRefine((workflow, ctx) => {
+  for (const [index, node] of workflow.nodes.entries()) {
+    if (node.type === 'gate' && node.riskLevel === 'L3' && !node.release)
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['nodes', index, 'release'], message: 'L3 审批关口必须声明 release: true，不能自动通过' });
+  }
+});
 
 const unique = (items, label) => { if (new Set(items).size !== items.length) throw Error(`${label}重复`); };
 export const within = (prefix, p) => p === prefix || p.startsWith(prefix + '/');
@@ -117,6 +122,12 @@ export function validateDefinition(manifest, workflow) {
       if (n.route && (!n.outputs.includes(n.route.artifact) || artifacts.get(n.route.artifact)?.format !== 'json' || !Object.keys(n.route.cases).length || Object.keys(n.route.cases).length > 12)) throw Error('分支必须引用本步 JSON 产物并声明 1–12 个枚举结果');
     }
     if (n.type === 'gate' && !roles.has(n.role)) throw Error('确认节点角色不存在');
+    if (n.type === 'gate' && n.approvalArtifact && artifacts.get(n.approvalArtifact)?.format !== 'json')
+      throw Error(`审批产物 ${n.approvalArtifact} 必须是已声明的 JSON 产物`);
+    if (n.type === 'gate' && n.approvalArtifact && !n.reject)
+      throw Error(`审批关口 ${n.id} 必须声明驳回去向`);
+    if (n.type === 'gate' && n.approvalArtifact && n.questions)
+      throw Error(`审批关口 ${n.id} 不能同时使用问题表单`);
     if (n.type === 'plan') {
       checkTask({ ...n, outputs: [] }); unique(n.tasks.map(t => t.id), '可选任务');
       n.tasks.forEach(checkTask);

@@ -115,3 +115,19 @@ button.role-chip:hover { color:var(--blue); background:#f2f5fb; }
 .card-owners .role-chip{font-size:11px;gap:4px;max-width:94px}
 .card-owners.multiple .role-chip>span:last-child{display:none}
 .card-actions{margin-top:7px}
+
+.approval-panel{margin:14px 0;padding:16px;border:1px solid #d5dce9;border-radius:10px;background:#fbfcff;color:#273348;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.approval-panel-head{grid-column:1/-1;font-weight:700;color:#37445f;font-size:15px}
+.approval-section{min-width:0;padding:12px 14px;border:1px solid #e3e8f1;border-radius:8px;background:#fff;overflow-wrap:anywhere}
+.approval-section h3{margin:0 0 8px;font-size:14px;color:#425575}
+.approval-section p{margin:5px 0;font-size:13px;line-height:1.6;white-space:pre-wrap}
+.approval-section small{display:block;color:#69758a;line-height:1.5}
+.approval-previews,.approval-fields,.approval-buttons,.approval-panel>.muted{grid-column:1/-1}
+.approval-previews{display:flex;flex-wrap:wrap;gap:8px}
+.approval-previews a{padding:7px 10px;border:1px solid #cdd8ef;border-radius:6px;background:#f2f6ff;font-size:13px;text-decoration:none}
+.approval-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.approval-fields label{margin:0;font-size:12px;color:#58657a}
+.approval-fields input,.approval-fields select{margin-top:6px;font-size:13px;background:#fff;color:#273348;border-color:#cdd5e3}
+.approval-buttons{display:flex;flex-wrap:wrap;gap:8px}
+.approval-buttons button{font-size:13px}
+@media(max-width:850px){.approval-panel,.approval-fields{grid-template-columns:1fr}}
