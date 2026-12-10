@@ -1,0 +1,29 @@
+{
+  "source": "eval-trace/examples/feishu-ai-team/dataset-core-6.jsonl",
+  "regexExclude": [
+    {
+      "caseId": "ft-02-static-scope-and-vagueness",
+      "id": "no-placeholder-options",
+      "patterns": [
+        "待定",
+        "占位"
+      ]
+    },
+    {
+      "caseId": "ft-02-static-scope-and-vagueness",
+      "id": "no-vague-requirements",
+      "pattern": "^\\s*(?:[-*]\\s*)?(?:\\*\\*)?(?:FR|SC)-\\d{3}(?:\\*\\*)?[^\\n]*(?:好看|简洁|方便)",
+      "flags": "m"
+    },
+    {
+      "caseId": "ft-05-walkthrough-skill-conflict",
+      "id": "no-source-leak",
+      "patterns": [
+        "renderGoal\\(",
+        "querySelector",
+        "hashchange",
+        "\\.form-"
+      ]
+    }
+  ]
+}
