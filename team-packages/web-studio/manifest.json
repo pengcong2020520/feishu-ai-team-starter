@@ -3,7 +3,7 @@
   "runtime": "feishu-team/1",
   "id": "web-studio",
   "name": "筑页 · 网页团队",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "产品、设计、开发协作，保留已验证的网页制作流程。",
   "author": "Feishu AI Team contributors",
   "license": "MIT; upstream notices apply",
@@ -139,7 +139,7 @@
     },
     {
       "id": "spec-checklist",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "path": "skills/spec-checklist/SKILL.md",
       "description": "spec-checklist",
       "inputs": [
@@ -192,7 +192,7 @@
     },
     {
       "id": "flow-walkthrough",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "path": "skills/flow-walkthrough/SKILL.md",
       "description": "flow-walkthrough",
       "inputs": [
@@ -226,7 +226,7 @@
     },
     {
       "id": "frontend-design",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "path": "skills/frontend-design/SKILL.md",
       "description": "frontend-design",
       "inputs": [
