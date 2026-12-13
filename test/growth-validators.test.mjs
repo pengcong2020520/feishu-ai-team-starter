@@ -251,6 +251,7 @@ test('Markdown 词典只接受禁语节的列表，不把普通说明或行内�
     ['字幕节', '## 竖屏与适老字幕\n- 到店\n`到店` 只是按钮文案。'],
     ['词典节内的说明', '## 违禁词词典\n说明里的 `到店` 不是词条。\n- 限时保证年轻\n\n## 肖像授权\n- 到店'],
     ['词典节内的代码示例', '## 违禁词词典\n- 限时保证年轻\n```md\n- 到店\n```'],
+    ['较短围栏不结束外层示例', '## 违禁词词典\n- 限时保证年轻\n````md\n```\n- 到店\n## 假词典\n```\n````'],
   ];
   for (const [label, knowledgeMarkdown] of cases) {
     const result = await validateGrowthVariants(dir, { knowledgeMarkdown });
@@ -262,6 +263,44 @@ test('Markdown 词典只接受禁语节的列表，不把普通说明或行内�
   const rejected = await validateGrowthVariants(dir, { knowledgeMarkdown: cases[3][1] });
   assert.match(textOf(rejected), /限时保证年轻/);
   assert.doesNotMatch(textOf(rejected), /禁语「到店」/);
+  const quotedTerm = await validateGrowthVariants(dir, { knowledgeMarkdown: '## 违禁词词典\n- `限时保证年轻`\n' });
+  assert.match(textOf(quotedTerm), /禁语「限时保证年轻」/);
+}));
+
+test('项目自定义词表保留无标题列表、反引号词条和旧自定义标题', () => fixture(async (dir, put) => {
+  const ids = ['variant-a', 'variant-b', 'variant-c'];
+  await put('creative/variants-preview.html', preview(ids));
+  const cases = [
+    ['无标题纯列表', '- 包赚不赔\n', '包赚不赔'],
+    ['明确词典里的反引号', '# 禁语\n- `保底返现`\n', '保底返现'],
+    ['行内反引号词条', '# 自定义词表\n词条：`保底升值`\n', '保底升值'],
+    ['旧中文自定义标题', '# 须禁广告表述\n- 保证翻倍\n', '保证翻倍'],
+    ['旧英文自定义标题', '# forbidden claims\n- 永不失败\n', '永不失败'],
+  ];
+  for (const [label, markdown, term] of cases) {
+    await put('knowledge/compliance-rules.md', markdown);
+    const doc = variantsDoc();
+    doc.variants[0].hookText = `${term}，欢迎到店`;
+    await put('creative/variants.json', doc);
+    assert.match(textOf(await validateGrowthVariants(dir)), new RegExp(`禁语「${term}」`), label);
+    doc.status = 'blocked';
+    doc.blockedReasons = [term];
+    await put('creative/variants.json', doc);
+    assert.equal((await validateGrowthVariants(dir)).ok, true, label);
+    doc.status = 'ready';
+    doc.variants[0].hookText = '今天到店看看新活动';
+    await put('creative/variants.json', doc);
+    assert.equal((await validateGrowthVariants(dir)).ok, true, label);
+  }
+  await rm(path.join(dir, 'knowledge/compliance-rules.md'));
+  for (const key of ['forbidden', 'forbiddenTerms', 'terms']) {
+    const term = `自定义${key}禁用语`;
+    await put('knowledge/compliance-rules.json', { [key]: [term] });
+    const doc = variantsDoc();
+    doc.variants[0].hookText = `${term}，欢迎到店`;
+    await put('creative/variants.json', doc);
+    assert.match(textOf(await validateGrowthVariants(dir)), new RegExp(`禁语「${term}」`), key);
+  }
 }));
 
 test('锁定旧包与新增禁语的新包在不同项目中分别执行自己的词典', () => fixture(async (dir, put) => {
@@ -335,6 +374,16 @@ test('诊断必须复述原始指标，并守住 L2 预算和 L3 审批', () => 
   assert.equal((await validateGrowthDiagnosis(dir)).ok, true);
   await put('inputs/metrics-24h.json', { variants: [metricsRow('variant-a', { retention3s: 0.6, completionRate: 0.4, cpl: 0, spend: 160, leads: 0 })] });
   await put('experiment/diagnosis.json', diagnosis({ action: 'stop-loss', budgetDeltaCny: -160 }, { retention3s: 0.6, completionRate: 0.4, cpl: 0, spend: 160, leads: 0 }));
+  assert.equal((await validateGrowthDiagnosis(dir)).ok, true);
+  const belowStopLoss = { retention3s: 0.18, completionRate: 0.22, cpl: 0, spend: 99, leads: 0 };
+  await put('inputs/metrics-24h.json', { variants: [metricsRow('variant-a', belowStopLoss)] });
+  await put('experiment/diagnosis.json', diagnosis({}, belowStopLoss));
+  assert.equal((await validateGrowthDiagnosis(dir)).ok, true);
+  const atStopLoss = { ...belowStopLoss, spend: 100 };
+  await put('inputs/metrics-24h.json', { variants: [metricsRow('variant-a', atStopLoss)] });
+  await put('experiment/diagnosis.json', diagnosis({ action: 'mutate-hook' }, atStopLoss));
+  assert.match(textOf(await validateGrowthDiagnosis(dir)), /应为 stop-loss/);
+  await put('experiment/diagnosis.json', diagnosis({ action: 'stop-loss', budgetDeltaCny: -100 }, atStopLoss));
   assert.equal((await validateGrowthDiagnosis(dir)).ok, true);
 
   const winner = { retention3s: 0.62, completionRate: 0.41, cpl: 36, spend: 80, leads: 3 };

@@ -277,31 +277,41 @@ function collectText(value, out = []) {
 }
 
 function termsFromMarkdown(markdown, { packageWiki = false } = {}) {
-  const terms = [];
-  let capture = false;
+  const lines = [];
   let fenceMarker = null;
   for (const line of markdown.split(/\r?\n/)) {
     const fence = line.match(/^\s*(`{3,}|~{3,})/);
-    if (fence) {
-      const marker = fence[1][0];
-      if (!fenceMarker) fenceMarker = marker;
-      else if (fenceMarker === marker) fenceMarker = null;
-      continue;
+    if (fenceMarker) {
+      if (fence && fence[1][0] === fenceMarker[0] && fence[1].length >= fenceMarker.length && !line.trimStart().slice(fence[1].length).trim()) fenceMarker = null;
+    } else if (fence) {
+      fenceMarker = fence[1];
+    } else {
+      lines.push(line);
     }
-    if (fenceMarker) continue;
+  }
+  const restrictedHeading = /禁|forbidden|不合规/i;
+  const hasRestrictedHeading = !packageWiki && lines.some(line => {
+    const heading = line.match(/^#{1,6}[ \t]+(.+?)\s*$/);
+    return heading && restrictedHeading.test(heading[1]);
+  });
+  const terms = [];
+  let capture = !packageWiki && !hasRestrictedHeading;
+  for (const line of lines) {
+    // 工作区自定义词表保留旧版的行内代码词条；团队包 Wiki 只认明确小节的列表。
+    if (!packageWiki) terms.push(...[...line.matchAll(/`([^`\n]{1,40})`/g)].map(match => match[1].trim()));
     const heading = line.match(/^#{1,6}[ \t]+(.+?)\s*$/);
     if (heading) {
       capture = packageWiki ? heading[1] === '违禁词词典'
-        : /^(?:违禁词词典|违禁词|禁语词典|禁语|不合规词|forbidden(?:[ -]terms)?)$/i.test(heading[1]);
+        : !hasRestrictedHeading || restrictedHeading.test(heading[1]);
       continue;
     }
     if (!capture) continue;
     const item = line.match(/^[-*]\s+(.+)$/);
     if (!item) continue;
-    const text = item[1].trim().replace(/^["「『]|["」』]$/g, '');
+    const text = item[1].trim().replace(/^`([^`]+)`$/, '$1').replace(/^["「『]|["」』]$/g, '');
     if (text && text.length <= 32 && !/[。；;`]/.test(text)) terms.push(text);
   }
-  return terms;
+  return terms.filter(Boolean);
 }
 
 function termsFromJson(value) {
