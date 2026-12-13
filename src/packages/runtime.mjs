@@ -61,7 +61,7 @@ export async function validateOutputs(pack, node, directory, round = 1, { skipPl
   if (growth) {
     const outputPaths = (node.outputs || []).map(id => pack.manifest.artifacts.find(item => item.id === id)?.path).filter(Boolean);
     const knowledgePage = node.validator === 'growth-variants'
-      ? pack.manifest.knowledge?.pages.find(page => page.id === 'compliance-rules') : null;
+      ? pack.manifest.knowledge?.pages.find(page => page.id === 'compliance-rules' && page.status === 'confirmed') : null;
     const knowledgeMarkdown = knowledgePage ? pack.files?.get(knowledgePage.path)?.toString() : undefined;
     const result = await growth(directory, { outputPaths, knowledgeMarkdown });
     if (!result.ok) throw Error(result.errors.join('；'));

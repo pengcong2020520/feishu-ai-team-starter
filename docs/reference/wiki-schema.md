@@ -20,7 +20,7 @@
 }
 ```
 
-页面使用 Markdown，每页不超过32,000字符，每包最多200页。`links` 引用同包的页面 ID；目录不允许夹带未声明页面。`status` 为 `proposed`、`confirmed` 或 `superseded`；它只描述知识状态，不能替代 workflow 的人工确认。
+页面使用 Markdown，每页不超过32,000字符，每包最多200页。`links` 引用同包的页面 ID；目录不允许夹带未声明页面。`status` 为 `proposed`、`confirmed` 或 `superseded`，缺省为 `proposed`；它只描述知识状态，不能替代 workflow 的人工确认。拾光包将已确认词典用于硬拦截的条件见[团队包标准](team-pack-spec.md)。
 
 新角色自动获得 `knowledge.lookup`，不必改 Skill 或 workflow。它只能读取项目锁定的团队知识、本项目知识及本项目协作记忆。正式工作模式下，具有写权限的角色还可用 `knowledge.remember` 保存待确认协作笔记；聊天、规划、走查和审核保持只读。
 

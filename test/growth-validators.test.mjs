@@ -5,9 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateDefinition } from '../src/packages/schema.mjs';
-import { initializeWorkspace, validateOutputs } from '../src/packages/runtime.mjs';
+import { initializeWorkspace, roleDefinition, validateOutputs } from '../src/packages/runtime.mjs';
 import { installPackage, lockedPackage } from '../src/packages/store.mjs';
 import { growthValidators, validateGrowthBlueprint, validateGrowthDiagnosis, validateGrowthQc, validateGrowthVariants } from '../src/packages/growth-validators.mjs';
+import { retrieve } from '../src/knowledge/tools.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -225,7 +226,7 @@ test('安装包的合规 Wiki 新词进入实际变体校验，blocked 仍可交
         { id: 'variants', path: 'creative/variants.json', format: 'json', minBytes: 2, requiredKeys: [] },
         { id: 'preview', path: 'creative/variants-preview.html', format: 'html', minBytes: 2, requiredKeys: [] },
       ],
-      knowledge: { pages: [{ id: 'compliance-rules', path: 'knowledge/compliance-rules.md' }] },
+      knowledge: { pages: [{ id: 'compliance-rules', status: 'confirmed', path: 'knowledge/compliance-rules.md' }] },
     },
     files: new Map([['knowledge/compliance-rules.md', Buffer.from(changedWiki)]]),
   };
@@ -349,6 +350,52 @@ test('锁定旧包与新增禁语的新包在不同项目中分别执行自己�
   await save('new', variantsDoc());
   assert.equal(await validateOutputs(newPack, node, newProject), 'next');
   assert.equal(await validateOutputs(oldPack, node, oldProject), 'next');
+}));
+
+test('锁定包只有 confirmed 合规页的独有词进入硬拦截，缺省与过期页仍可按需读取', () => fixture(async (dir, put) => {
+  const source = path.join(root, 'team-packages/short-video-growth');
+  const term = '限时保证年轻';
+  const states = ['confirmed', 'proposed', 'superseded', undefined];
+  for (const [index, status] of states.entries()) {
+    const label = status || 'omitted';
+    const nextSource = path.join(dir, `source-${label}`);
+    await cp(source, nextSource, { recursive: true });
+    const manifestFile = path.join(nextSource, 'manifest.json');
+    const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
+    manifest.version = `1.0.${index + 2}`;
+    const page = manifest.knowledge.pages.find(item => item.id === 'compliance-rules');
+    if (status) page.status = status;
+    else delete page.status;
+    await writeFile(manifestFile, JSON.stringify(manifest, null, 2));
+    const wikiFile = path.join(nextSource, page.path);
+    await writeFile(wikiFile, (await readFile(wikiFile, 'utf8')).replace('## 肖像授权', `- ${term}\n\n## 肖像授权`));
+    const lock = await installPackage(nextSource, dir);
+    const pack = await lockedPackage(dir, lock);
+    const project = path.join(dir, `project-${label}`);
+    await initializeWorkspace(pack, project);
+    const declared = pack.manifest.knowledge.pages.find(item => item.id === 'compliance-rules');
+    assert.equal(declared.status, status || 'proposed');
+    const definition = await roleDefinition(pack, 'producer', dir);
+    assert.doesNotMatch(definition.sharedPrompt, new RegExp(term));
+    const injected = await retrieve(null, definition.knowledgePages, { scope: 'team', action: 'read', id: 'compliance-rules' });
+    assert.equal(injected.status, status || 'proposed');
+    assert.match(injected.body, new RegExp(term));
+    const node = pack.workflow.nodes.find(item => item.id === 'variants-render');
+    const save = async hook => {
+      const doc = variantsDoc();
+      doc.variants[0].hookText = `${hook}，欢迎到店`;
+      await put(`project-${label}/creative/variants.json`, doc);
+      await put(`project-${label}/creative/variants-preview.html`, preview(['variant-a', 'variant-b', 'variant-c']));
+    };
+    await save(term);
+    if (status === 'confirmed') await assert.rejects(() => validateOutputs(pack, node, project), new RegExp(term));
+    else assert.equal(await validateOutputs(pack, node, project), 'next', label);
+    await save('绝对免费');
+    await assert.rejects(() => validateOutputs(pack, node, project), /绝对免费/, label);
+    await put(`project-${label}/knowledge/compliance-rules.md`, '- 包赚不赔\n');
+    await save('包赚不赔');
+    await assert.rejects(() => validateOutputs(pack, node, project), /包赚不赔/, label);
+  }
 }));
 
 test('诊断必须复述原始指标，并守住 L2 预算和 L3 审批', () => fixture(async (dir, put) => {
