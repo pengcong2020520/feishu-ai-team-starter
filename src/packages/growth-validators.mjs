@@ -276,20 +276,32 @@ function collectText(value, out = []) {
   return out;
 }
 
-function termsFromMarkdown(markdown) {
-  const terms = [...markdown.matchAll(/`([^`\n]{1,40})`/g)].map(match => match[1].trim());
-  const headings = [...markdown.matchAll(/^#{1,6}[ \t]+(.+)$/gm)].map(match => match[1]);
-  const restricted = headings.some(heading => /禁|forbidden|违禁|不合规/i.test(heading));
-  let capture = !restricted;
+function termsFromMarkdown(markdown, { packageWiki = false } = {}) {
+  const terms = [];
+  let capture = false;
+  let fenceMarker = null;
   for (const line of markdown.split(/\r?\n/)) {
-    if (/^#{1,6}[ \t]+/.test(line)) capture = !restricted || /禁|forbidden|违禁|不合规/i.test(line);
+    const fence = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fence) {
+      const marker = fence[1][0];
+      if (!fenceMarker) fenceMarker = marker;
+      else if (fenceMarker === marker) fenceMarker = null;
+      continue;
+    }
+    if (fenceMarker) continue;
+    const heading = line.match(/^#{1,6}[ \t]+(.+?)\s*$/);
+    if (heading) {
+      capture = packageWiki ? heading[1] === '违禁词词典'
+        : /^(?:违禁词词典|违禁词|禁语词典|禁语|不合规词|forbidden(?:[ -]terms)?)$/i.test(heading[1]);
+      continue;
+    }
     if (!capture) continue;
     const item = line.match(/^[-*]\s+(.+)$/);
     if (!item) continue;
     const text = item[1].trim().replace(/^["「『]|["」』]$/g, '');
-    if (text && text.length <= 32 && !/[。；;]/.test(text)) terms.push(text);
+    if (text && text.length <= 32 && !/[。；;`]/.test(text)) terms.push(text);
   }
-  return terms.filter(Boolean);
+  return terms;
 }
 
 function termsFromJson(value) {
@@ -309,7 +321,7 @@ function lexiconPaths(outputPaths) {
 
 async function loadLexicon(directory, { outputPaths = [], knowledgeMarkdown } = {}, errors) {
   const terms = [...BUILTIN_FORBIDDEN];
-  if (typeof knowledgeMarkdown === 'string') terms.push(...termsFromMarkdown(knowledgeMarkdown));
+  if (typeof knowledgeMarkdown === 'string') terms.push(...termsFromMarkdown(knowledgeMarkdown, { packageWiki: true }));
   for (const relative of lexiconPaths(outputPaths)) {
     const declared = outputPaths.includes(relative);
     const probe = [];
