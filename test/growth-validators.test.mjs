@@ -203,6 +203,37 @@ test('变体要求去重种子唯一、字幕可读，并拦截禁语和外部�
   assert.match(textOf(await validateGrowthVariants(dir)), /包赚不赔/);
 }));
 
+test('安装包的合规 Wiki 新词进入实际变体校验，blocked 仍可交付修订依据', () => fixture(async (dir, put) => {
+  const wiki = await readFile(path.join(root, 'team-packages/short-video-growth/knowledge/compliance-rules.md'), 'utf8');
+  const term = '今日零元包拍';
+  const changedWiki = wiki.replace('## 肖像授权', `- ${term}\n\n## 肖像授权`);
+  const ids = ['variant-a', 'variant-b', 'variant-c'];
+  const doc = variantsDoc();
+  doc.variants[0].hookText = `${term}，到店看看`;
+  await put('creative/variants.json', doc);
+  await put('creative/variants-preview.html', preview(ids));
+  const pack = {
+    manifest: {
+      artifacts: [
+        { id: 'variants', path: 'creative/variants.json', format: 'json', minBytes: 2, requiredKeys: [] },
+        { id: 'preview', path: 'creative/variants-preview.html', format: 'html', minBytes: 2, requiredKeys: [] },
+      ],
+      knowledge: { pages: [{ id: 'compliance-rules', path: 'knowledge/compliance-rules.md' }] },
+    },
+    files: new Map([['knowledge/compliance-rules.md', Buffer.from(changedWiki)]]),
+  };
+  const node = { validator: 'growth-variants', outputs: ['variants', 'preview'] };
+  await assert.rejects(() => validateOutputs(pack, node, dir), /今日零元包拍/);
+  doc.status = 'blocked';
+  doc.blockedReasons = [term];
+  await put('creative/variants.json', doc);
+  assert.equal(await validateOutputs(pack, node, dir), 'next');
+  doc.status = 'ready';
+  doc.variants[0].hookText = '今天到店看看新活动';
+  await put('creative/variants.json', doc);
+  assert.equal(await validateOutputs(pack, node, dir), 'next');
+}));
+
 test('诊断必须复述原始指标，并守住 L2 预算和 L3 审批', () => fixture(async (dir, put) => {
   await put('inputs/metrics-24h.json', { variants: [metricsRow('variant-a')] });
   await put('experiment/diagnosis.json', diagnosis());

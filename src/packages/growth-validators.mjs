@@ -307,10 +307,11 @@ function lexiconPaths(outputPaths) {
   return [...new Set(paths)];
 }
 
-async function loadLexicon(directory, outputPaths, errors) {
+async function loadLexicon(directory, { outputPaths = [], knowledgeMarkdown } = {}, errors) {
   const terms = [...BUILTIN_FORBIDDEN];
+  if (typeof knowledgeMarkdown === 'string') terms.push(...termsFromMarkdown(knowledgeMarkdown));
   for (const relative of lexiconPaths(outputPaths)) {
-    const declared = (outputPaths || []).includes(relative);
+    const declared = outputPaths.includes(relative);
     const probe = [];
     const json = relative.endsWith('.json');
     const value = await readWorkspaceFile(directory, relative, probe, { required: false, json });
@@ -390,7 +391,7 @@ export async function validateGrowthVariants(directory, options = {}) {
   const [data, html, lexicon] = await Promise.all([
     readJson(directory, variantsPath, errors),
     readWorkspaceFile(directory, previewPath, previewProbe, { required: false }),
-    loadLexicon(directory, options.outputPaths, errors),
+    loadLexicon(directory, options, errors),
   ]);
   if (previewProbe.some(item => !item.endsWith('文件不存在'))) errors.push(...previewProbe);
   if (data) validateVariants(data, variantsPath, lexicon, html, previewPath, errors);

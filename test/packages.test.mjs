@@ -421,9 +421,16 @@ test('SDK 团队角色读写、Skill、网络能力与结构化输出按声明�
 test('Newtype 安装适配器保留八角色、上游声明与最小编辑路由，未运行宿主安装器', () => fixture(async root => {
   const fetchImpl=async url=>({ok:true,text:async()=>url.endsWith('plugin.json')?JSON.stringify({license:'SUL-1.0',version:'0.2.2'}):url.endsWith('.toml')?'developer_instructions = """Read the assigned source, then perform your role."""':'upstream source'});
   const lock=await installNewtype(root,fetchImpl),p=await lockedPackage(root,lock);assert.equal(p.manifest.roles.length,8);assert.equal(p.manifest.license,'SUL-1.0');
-  assert.equal(p.manifest.version,'1.0.2');
+  assert.equal(p.manifest.version,'1.0.3');
   assertTaskDocumentProfiles(p);
-  for(const role of p.manifest.roles)assert.ok(p.manifest.skills.find(skill=>skill.id===role.id+'-method').resources.some(file=>p.files.has(file)),role.id);
+  for(const role of p.manifest.roles){
+    const skill=p.manifest.skills.find(skill=>skill.id===role.id+'-method');
+    assert.ok(skill.resources.some(file=>p.files.has(file)),role.id);
+    const definition=await roleDefinition(p,role.id,root);
+    const loaded=p.files.get(skill.path).toString();
+    const marker='Read the assigned source, then perform your role.';
+    assert.equal((definition.sharedPrompt+'\n'+definition.promptText+'\n'+loaded).split(marker).length-1,1,`${role.id} 的上游方法应只装入一次`);
+  }
   const plan=p.workflow.nodes[0];assert.deepEqual(validatePlan(plan,{rationale:'只改已有稿',tasks:[{id:'edit',after:[]},{id:'synthesis',after:['edit']}]},p.manifest).tasks.map(t=>t.id),['edit','synthesis']);
   assert.ok(p.files.has('upstream/chief.toml'));assert.match(p.files.get('THIRD_PARTY_NOTICES.md').toString(),/未提供 LICENSE/);
 }));
