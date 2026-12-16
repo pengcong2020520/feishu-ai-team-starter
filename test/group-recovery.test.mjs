@@ -5,13 +5,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createPackageEngine } from '../src/packages/engine.mjs';
 import { createProjectState } from '../src/packages/project-state.mjs';
-import { groupIntake } from '../src/packages/group-inbox.mjs';
+import { createPackageLobby } from '../src/packages/lobby.mjs';
+import { createGroupInbox, groupIntake } from '../src/packages/group-inbox.mjs';
 import { installPackage } from '../src/packages/store.mjs';
 import { createFeishu } from '../src/feishu.mjs';
 import { createMessageReceiver } from '../src/projects/events.mjs';
 import { createRecorder } from '../src/workbench/recorder.mjs';
 
-async function fixture(t) {
+async function fixture(t, options = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'group-recovery-'));
   const store = createProjectState(root), recorder = createRecorder(root);
   t.after(async () => { store.close(); await rm(root, { force: true, recursive: true }); });
@@ -33,8 +34,8 @@ async function fixture(t) {
   };
   const agent = async a => {
     calls.push(a);
-    if (a.mode === 'route') return { ok: true, structured: { role: 'reviewer', kind: 'reply', reason: '校对' } };
-    if (a.mode === 'chat') return { ok: true, text: '已核实原始数据' };
+    if (a.mode === 'route') return { ok: true, structured: { role: options.role || 'reviewer', kind: 'reply', reason: '校对' } };
+    if (a.mode === 'chat') return { ok: true, text: '已核实原始数据', structured: options.chat };
     for (const file of a.definition.skills) a.onProgress({ tool: 'Skill', file, status: 'succeeded' });
     await writeFile(path.join(a.projectDir, 'drafts/brief.md'), '# 项目简报\n内容已完成。');
     return { ok: true, text: '起草完成', stats: {} };
@@ -52,7 +53,7 @@ async function fixture(t) {
     messageId, text, actor: '成员', chatId: p.chatId, chatType: 'group',
     source: 'feishu', senderType: 'user', identity: { unionId: 'member' },
   });
-  return { p, engine, make, event, store, recorder, calls, cards, updates, texts, feishu, projects };
+  return { root, p, engine, make, event, store, recorder, calls, cards, updates, texts, feishu, projects };
 }
 
 test('接续已分派和待分派消息，复用原卡、保留提取正文，并发新消息排在最后', async t => {
@@ -236,4 +237,94 @@ test('长连接注册层把未入队的异常交还 SDK，重投不会重复记�
   await receive(data);
   assert.equal(records, 1);
   assert.equal(attempts, 2);
+});
+
+test('同群持续有消息时，到期补发排在下一条新消息之前', async t => {
+  const { p, store } = await fixture(t);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const sequence = [];
+  const inbox = createGroupInbox(store, async (_, { item }) => {
+    sequence.push(item.uuid);
+    if (sequence.length === 1) throw Error('第一次发送失败');
+    if (item.uuid === 'b') t.mock.timers.tick(2100);
+  }, assert.fail);
+  for (const uuid of ['a', 'b', 'c']) inbox.add(p.id, uuid, { uuid });
+  await inbox.running.get(p.id);
+  assert.deepEqual(sequence, ['a', 'b', 'a', 'c']);
+  assert.deepEqual(store.pendingGroups(), []);
+});
+
+async function completedGroup(t) {
+  const f = await fixture(t, {
+    role: 'writer',
+    chat: { reply: '按这次的读者范围准备新选题。', proposal: { action: 'start', detail: '给店主写一篇简报' } },
+  });
+  const { p, store, root, make, projects, feishu } = f;
+  store.put({ ...p, stage: 'done' });
+  await writeFile(path.join(root, 'data/team-bindings.json'), JSON.stringify({
+    'brief-demo': { roles: { writer: 'bot1', reviewer: 'bot2' } },
+  }));
+  const engine = make();
+  const lobby = createPackageLobby({ root, engine, projects, feishu });
+  engine.newProject = lobby.message;
+  engine.isCurrentProposal = lobby.isCurrent;
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  return { ...f, engine, lobby };
+}
+
+test('已完成项目的开工卡失败只补发原卡，不重写普通回复，不自动创建', async t => {
+  const { engine, p, feishu, event, store, calls, cards, updates, lobby } = await completedGroup(t);
+  const send = feishu.sendCard;
+  let failed;
+  feishu.sendCard = async (...args) => {
+    if (cards.length === 1 && !failed) { failed = args; throw Error('开工卡中断'); }
+    return send(...args);
+  };
+  await engine.groupMessage(event('follow', '这次读者就选店主吧'));
+  await engine.waitForIdle(p.id);
+  const pending = store.nextGroup(p.id)?.item;
+  assert.ok(pending?.delivery.proposalId);
+  assert.equal(pending.remoteReplyId, null);
+  t.mock.timers.tick(2000);
+  await engine.waitForIdle(p.id);
+  assert.deepEqual(calls.map(c => c.mode), ['route', 'chat']);
+  assert.deepEqual(updates.map(x => x.id), ['card-1']);
+  assert.equal(cards.length, 2);
+  assert.deepEqual(cards[1].card, failed[1]);
+  assert.equal(cards[1].uuid, failed[3].uuid);
+  assert.ok(await lobby.isCurrent(p.chatId, cards[1].uuid));
+  assert.deepEqual(store.pendingGroups(), []);
+});
+
+test('直接提出新项目后又换题，不补发过期的开工卡', async t => {
+  const { engine, p, feishu, event, store, cards, calls } = await completedGroup(t);
+  const send = feishu.sendCard;
+  feishu.sendCard = async () => { throw Error('旧选题卡未送达'); };
+  await engine.groupMessage(event('old', '写一篇关于旧选题的简报'));
+  await engine.waitForIdle(p.id);
+  assert.ok(store.nextGroup(p.id)?.item.delivery.proposalId);
+  feishu.sendCard = send;
+  await engine.groupMessage(event('new', '写一篇关于新选题的简报'));
+  await engine.waitForIdle(p.id);
+  t.mock.timers.tick(2000);
+  await engine.waitForIdle(p.id);
+  assert.equal(cards.length, 1);
+  assert.match(JSON.stringify(cards), /新选题/);
+  assert.equal(calls.filter(c => c.mode === 'chat').length, 0);
+  assert.deepEqual(store.pendingGroups(), []);
+});
+
+test('普通回复补发后若开工卡尚未生成，明确提示重发，不重复执行意图', async t => {
+  const { engine, p, feishu, event, store, cards, texts, updates } = await completedGroup(t);
+  const patch = feishu.patchCard;
+  feishu.patchCard = async () => { throw Error('普通回复未更新'); };
+  await engine.groupMessage(event('patch-first', '这次读者就选店主吧'));
+  await engine.waitForIdle(p.id);
+  feishu.patchCard = patch;
+  t.mock.timers.tick(2000);
+  await engine.waitForIdle(p.id);
+  assert.equal(cards.length, 1);
+  assert.equal(updates.length, 1);
+  assert.match(texts.at(-1), /开工卡还未发出/);
+  assert.deepEqual(store.pendingGroups(), []);
 });

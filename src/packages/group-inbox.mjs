@@ -30,6 +30,11 @@ export function createGroupInbox(store, processItem, onFailure) {
       let after = 0, wake = Infinity;
       try {
         for (;;) {
+          // A busy group may never drain. Revisit deferred rows once one is due.
+          if (wake <= Date.now()) {
+            after = 0;
+            wake = Infinity;
+          }
           const row = store.nextGroup(projectId, after);
           if (!row) return;
           const { seq, item } = row;
