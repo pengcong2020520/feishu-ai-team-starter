@@ -232,3 +232,45 @@ test('不同管理员实例同时编辑与应用，不能覆盖新草稿或同�
   if(results[0].status==='fulfilled'){assert.equal(current.hash,d.hash);assert.ok(current.application);}
   else{assert.notEqual(current.hash,d.hash);assert.equal(current.application,undefined);assert.equal((await listPackages(root)).some(p=>p.id===d.targetId),false);}
 }));
+
+test('分支直接进入验收时，试跑只将本轮送审的文件标为成品，返工和未选分支不算', () => fixture(async ({ root, lock, lab }) => {
+  const draft = await open(lab, lock);
+  const manifest = JSON.parse((await lab.read(draft.id, 'manifest.json')).text);
+  const workflow = JSON.parse((await lab.read(draft.id, manifest.workflow)).text);
+  manifest.artifacts.push(
+    { id: 'selection', name: '分支', format: 'json', path: 'review/selection.json' },
+    { id: 'notes', name: '修改意见', format: 'text', path: 'review/notes.txt' },
+  );
+  Object.assign(workflow.nodes.find(n => n.id === 'review'), {
+    next: 'scope', outputs: ['selection'],
+    route: { artifact: 'selection', field: 'status', cases: { ready: 'accept', revise: 'scope' },
+      outputs: { ready: ['reviewer'], revise: ['notes'] } },
+  });
+  const edited = await lab.edit({ draftId: draft.id, expectedHash: draft.hash, files: [
+    { path: 'manifest.json', text: JSON.stringify(manifest) },
+    { path: manifest.workflow, text: JSON.stringify(workflow) },
+  ] });
+  const trial = await lab.trial({ draftId: draft.id, expectedHash: edited.hash, demand: '写简报' });
+  let attempts = 0;
+  const result = await runTeamTrial(root, trial.runId, { agent: async args => {
+    if (args.mode === 'work' && args.role === 'reviewer') {
+      const status = ++attempts === 1 ? 'revise' : 'ready';
+      await writeFile(path.join(args.projectDir, 'review/selection.json'), JSON.stringify({ status }));
+      args.definition.branchWrites.record('review/selection.json');
+      if (status === 'revise') {
+        args.onProgress({ tool: 'Skill', file: 'team:reviewer-method', status: 'succeeded' });
+        await writeFile(path.join(args.projectDir, 'review/notes.txt'), '补充场景');
+        args.definition.branchWrites.record('review/notes.txt');
+        return { ok: true, text: '需补充', stats: {} };
+      }
+      const answer = await fake(args);
+      args.definition.branchWrites.record('review/brief.md');
+      return answer;
+    }
+    return fake(args);
+  } });
+  assert.equal(result.status, 'passed', result.error);
+  assert.deepEqual(result.history.filter(h => h.node === 'review').map(h => h.next), ['scope', 'accept']);
+  assert.equal(result.deliveryReviews.length, 1);
+  assert.deepEqual(result.artifacts.filter(a => a.final).map(a => a.id).sort(), ['reviewer', 'selection']);
+}));

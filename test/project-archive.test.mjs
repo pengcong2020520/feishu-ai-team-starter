@@ -1,7 +1,7 @@
 import { legacyArchiveService } from '../src/workbench/archives.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, mkdir, writeFile, readFile } from 'node:fs/promises';
+import { cp, mkdtemp, rm, mkdir, writeFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { createRunAgent } from '../src/agents/run.mjs';
@@ -73,3 +73,71 @@ test('旧网页项目保留原编排，档案真实引用网页；共享旧群�
  const service=legacyArchiveService({root,assetsRoot:process.cwd(),flow:{getState:async()=>state},recorder,previewBase:'http://127.0.0.1:4871'});
  const list=await service.list();assert.equal(list[0].artifacts[0].id,'site');assert.equal(list[0].archiveTeam,'web-studio');assert.equal(list[0].package,undefined);const full=await service.get('old');assert.equal(full.source.artifacts[0].text,'<h1>实际网页</h1>');assert.ok(JSON.stringify(full).includes('旧项目意见'));assert.ok(!JSON.stringify(full).includes('另一项目意见'));assert.equal(state.projects[0].stage,'done');state.projects[1].chatId=null;assert.ok((await service.get('next')).source);await assert.rejects(service.get('../outside'),/不存在/);
 }));
+
+test('条件终稿实际生成后才检查正文并归档到工作台，缺陷由原任务修正', () => fixture(async root => {
+  const dir = path.join(root, 'demo');
+  await cp('examples/team-package', dir, { recursive: true });
+  const file = path.join(dir, 'collaboration/workflow.json');
+  const workflow = JSON.parse(await readFile(file, 'utf8'));
+  const task = workflow.nodes.find(n => n.id === 'review');
+  task.documentHints = { skills: task.skills, outputs: task.outputs };
+  task.outputs = [];
+  await writeFile(file, JSON.stringify(workflow));
+  const lock = await installPackage(dir, root);
+  const pack = await lockedPackage(root, lock);
+  assert.deepEqual(finalArtifactIds(pack), []);
+
+  let writes = 0;
+  const agent = async args => {
+    if (args.mode === 'review') return fakeDelivery(args);
+    for (const skill of args.definition.skills)
+      args.onProgress({ tool: 'Skill', file: skill, status: 'succeeded' });
+    if (args.role === 'writer') await writeFile(path.join(args.projectDir, 'drafts/brief.md'), '# 简报\n初稿');
+    else await writeFile(path.join(args.projectDir, 'review/brief.md'), ++writes === 1 ? '# 简报\nTODO' : '# 简报\n完整正文');
+    return { ok: true, text: '完成', stats: {} };
+  };
+  const engine = createPackageEngine({ root, recorder: createRecorder(root), agent });
+  const { id } = await engine.create({ package: lock, text: '写简报', options: { channel: 'local' } });
+  const first = await engine.waitForIdle(id);
+  await engine.action({ chatId: first.chatId, value: {
+    action: 'package_confirm', stage: first.stage, projectId: id, cardId: first.cardId,
+  } });
+  const project = await engine.waitForIdle(id);
+  assert.equal(project.stage, 'accept', project.error);
+  assert.equal(writes, 2);
+  assert.deepEqual(project.deliveryReviews.map(review => review.passed), [false, true]);
+  assert.deepEqual((await engine.snapshot([id]))[0].finalArtifacts, ['reviewer']);
+  const { source } = await engine.archive(id);
+  assert.deepEqual(source.artifacts.map(a => a.id), ['reviewer']);
+  assert.match(source.artifacts[0].text, /完整正文/);
+}));
+
+test('计划只认最终汇总任务，旧回执沿用固定产物，未生成的条件文档不必交', () => {
+  const pack = { workflow: { nodes: [
+    { type: 'plan', id: 'research', final: 'report', next: 'accept', tasks: [
+      { id: 'draft', outputs: ['outline'] },
+      { id: 'report', outputs: ['article'], documentHints: { outputs: ['appendix'] } },
+    ] },
+    { type: 'gate', id: 'accept', approval: 'accept' },
+  ] } };
+  const history = [{ node: 'research', task: 'draft', outputs: ['outline'] }];
+  assert.deepEqual(finalArtifactIds(pack, history), []);
+  history.push({ node: 'research', task: 'report' });
+  assert.deepEqual(finalArtifactIds(pack, history), ['article']);
+  history.push({ node: 'research', task: 'report', outputs: ['article', 'appendix'] });
+  assert.deepEqual(finalArtifactIds(pack, history), ['article', 'appendix']);
+  history.push({ node: 'research', task: 'report', outputs: ['article'] });
+  assert.deepEqual(finalArtifactIds(pack, history), ['article']);
+});
+
+test('即使默认 next 指向验收，最新回执转入返工时也不沿用旧成品', () => {
+  const pack = { workflow: { nodes: [
+    { type: 'task', id: 'check', next: 'accept', outputs: ['choice'],
+      route: { cases: { ready: 'accept', revise: 'repair' }, outputs: { ready: ['article'] } } },
+    { type: 'gate', id: 'accept', approval: 'accept' },
+  ] } };
+  const history = [{ node: 'check', task: 'check', next: 'accept', outputs: ['choice', 'article'] }];
+  assert.deepEqual(finalArtifactIds(pack, history), ['choice', 'article']);
+  history.push({ node: 'check', task: 'check', next: 'repair', outputs: ['choice'] });
+  assert.deepEqual(finalArtifactIds(pack, history), []);
+});

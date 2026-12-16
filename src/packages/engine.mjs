@@ -66,7 +66,7 @@ const automaticReviewPolicy =
   "本项目创建者已选择平台自动审核模式：工作流的非问答确认关口由独立自动审核执行，审核通过后由平台写入 source=auto-review 的正式关口记录。这是已获授权的执行模式，不是跳过关口。包内一般的“等待用户/真人确认”措辞在这些关口按本模式执行；专业内容要求、问答补充、文件契约及对外发布授权不变。不能仅因缺少人工点击而拒绝合格交付，也不能假称真人已阅读。只有实际内容/依据不足才拒绝。";
 const copy = (value) => structuredClone(value);
 const plain = (text) => plainText(text).slice(0, 2400);
-export const isFinalDocument = (pack, d) => finalArtifactIds(pack).includes(d.artifactId);
+export const isFinalDocument = (pack, d, ids = finalArtifactIds(pack)) => ids.includes(d.artifactId);
 const documentLabel = artifactLabel;
 export function teamCard({
   title,
@@ -592,11 +592,12 @@ export function createPackageEngine({
     await save(p.id);
     let card;
     const documentView = await documents.view(p);
+    const finalIds = finalArtifactIds(pack, p.history);
     const documentLinks = documentView.items
       .filter((d) => d.url && d.shared)
       .sort(
         (a, b) =>
-          Number(isFinalDocument(pack, b)) - Number(isFinalDocument(pack, a)) ||
+          Number(isFinalDocument(pack, b, finalIds)) - Number(isFinalDocument(pack, a, finalIds)) ||
           (b.updatedAt || "").localeCompare(a.updatedAt || ""),
       )
       .slice(0, 3)
@@ -958,14 +959,24 @@ export function createPackageEngine({
           throw Error(`本步必需技能未加载成功：${skill}`);
       if (result.sessionId && !task.freshSession && !outputSchema)
         p.sessions[task.role] = result.sessionId;
-      let produced = [];
+      const delivery = { node: p.stage, task: key, outputs: [] };
       if (!outputSchema) {
         if (platformOutput) {
           await validateOutputs(pack, task, dir(p), round, { skipPlatform: true });
           await runPlatformHook({ project: p, node: task, pack, directory: dir(p), save: () => save(p.id) });
         }
-        const outcome = await validateOutputs(pack, task, dir(p), round);
-        produced = await producedArtifactIds(pack, task, dir(p), outcome);
+        // 校验、分支去向和交付清单取自同一次选择。
+        let selected = task;
+        if (task.route) {
+          const { branch, next, outputs } = await resolveOutputRoute(pack, task, dir(p));
+          delivery.branch = branch;
+          delivery.next = next;
+          selected = { ...task, next, outputs, route: undefined };
+        }
+        const outcome = await validateOutputs(pack, selected, dir(p), round);
+        if (!task.route && outcome !== "next") delivery.next = task[outcome];
+        const produced = await producedArtifactIds(pack, selected, dir(p), outcome);
+        delivery.outputs = produced;
         for (const id of task.documentHints?.outputs || []) {
           if (!produced.includes(id)) continue;
           const artifact = pack.manifest.artifacts.find(a => a.id === id);
@@ -976,9 +987,9 @@ export function createPackageEngine({
         }
         if (
           task.validator === "files" &&
-          produced.some(
+          finalArtifactIds(pack, [delivery]).some(
             (id) =>
-              finalArtifactIds(pack).includes(id) &&
+              produced.includes(id) &&
               pack.manifest.artifacts.find((a) => a.id === id)?.format ===
                 "markdown",
           )
@@ -1043,12 +1054,10 @@ export function createPackageEngine({
           });
       p.lastReply = summary;
       p.history.push({
-        node: p.stage,
-        task: key,
+        ...delivery,
         name: task.name,
         role: task.role,
         status: "done",
-        outputs: produced,
         startedAt,
         at: new Date().toISOString(),
         skills: [...used],
@@ -1270,12 +1279,21 @@ export function createPackageEngine({
           await save(p.id);
         }
         if (p.stopRequested) throw Error("已按要求停下");
+        let selected = node;
+        if (node.route) {
+          const choice = await resolveOutputRoute(pack, node, dir(p));
+          const receipt = p.history.findLast(h => h.node === node.id && h.task === node.id);
+          if (receipt?.branch !== undefined && receipt.branch !== choice.branch) {
+            p.taskCompleted = false;
+            throw Error("交付后的分支选择已变化，请重试当前任务并重新提交产物");
+          }
+          selected = { ...node, ...choice, route: undefined };
+        }
         const outcome =
           node.type === "task"
-            ? await validateOutputs(pack, node, dir(p), p.visits[p.stage])
+            ? await validateOutputs(pack, selected, dir(p), p.visits[p.stage])
             : "next";
-        let next = node[outcome];
-        if (node.route) next = (await resolveOutputRoute(pack, node, dir(p))).next;
+        const next = node.route ? selected.next : node[outcome];
         const tasks =
           node.type === "plan"
             ? p.plan.tasks.map(t => completedTask(p, node.tasks.find(x => x.id === t.id)))
@@ -2249,6 +2267,7 @@ export function createPackageEngine({
       // 同群问答依序；只读会话与正式派活隔离。
       const roleSpec = p.roles.find((r) => r.id === role),
         roleName = roleSpec.name;
+      const finalIds = finalArtifactIds(pack, p.history);
       const replyId = job?.item.uuid || randomUUID();
       let remoteReplyId = job?.item.remoteReplyId,
         replyWrites = Promise.resolve();
@@ -2260,8 +2279,8 @@ export function createPackageEngine({
                   .filter((d) => d.url && d.shared)
                   .sort(
                     (a, b) =>
-                      Number(isFinalDocument(pack, b)) -
-                      Number(isFinalDocument(pack, a)),
+                      Number(isFinalDocument(pack, b, finalIds)) -
+                      Number(isFinalDocument(pack, a, finalIds)),
                   )
                   .slice(0, 3)
                   .map((d) => ({
@@ -2361,16 +2380,16 @@ export function createPackageEngine({
             .filter((d) => d.url && d.shared)
             .sort(
               (a, b) =>
-                Number(isFinalDocument(pack, b)) -
-                Number(isFinalDocument(pack, a)),
+                Number(isFinalDocument(pack, b, finalIds)) -
+                Number(isFinalDocument(pack, a, finalIds)),
             )
             .slice(0, 3)
             .map(
               (d) =>
-                `${documentLabel(pack, d)}${isFinalDocument(pack, d) ? "（文章或报告正文，查成品优先使用此入口）" : ""}：${d.url}`,
+                `${documentLabel(pack, d)}${isFinalDocument(pack, d, finalIds) ? "（文章或报告正文，查成品优先使用此入口）" : ""}：${d.url}`,
             )
             .join("\n");
-          const finalEvidence = (await Promise.all(finalArtifactIds(pack).slice(0, 3).map(async (id) => {
+          const finalEvidence = (await Promise.all(finalIds.slice(0, 3).map(async (id) => {
             const artifact = pack.manifest.artifacts.find((a) => a.id === id);
             try {
               const target = await safeFile(dir(p), artifact.path);
@@ -2707,7 +2726,7 @@ export function createPackageEngine({
               application: pack.manifest.application
                 ? await applicationView(dir(p))
                 : null,
-              finalArtifacts: finalArtifactIds(pack),
+              finalArtifacts: finalArtifactIds(pack, p.history),
               liveActivities: [...liveActivities.values()]
                 .filter((a) => a.projectId === p.id)
                 .map(copy),
