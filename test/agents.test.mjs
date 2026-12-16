@@ -256,11 +256,21 @@ test('干活时插话和停下：引导以 priority now 送进这一步、以最
 });
 
 test('自动审核使用独立只读会话，不复用作者 resume，不提供 Skill、写入或联网',async()=>{
- const project=await mkdtemp(path.join(root,'test-project-')),options=[];
+ const project=await mkdtemp(path.join(root,'test-project-')),options=[],reads=[];
  const run=createRunAgent(async function*({options:o}){options.push(o);yield {type:'result',subtype:'success',structured_output:{passed:true},result:'审核'};});
  const definition={name:'审核',tools:['Read','Write','Glob','Skill','WebSearch'],write:[],read:['context','report'],skills:[],sharedPrompt:'',promptText:'',pluginPath:path.join(root,'team-skills'),model:'default'};
- try{for(let i=0;i<2;i++)await run({role:'chief',projectDir:project,prompt:'审核',definition,mode:'review',isolateSession:true,resume:'author-session',outputSchema:{type:'object',properties:{passed:{type:'boolean'}}}});
+ try{for(let i=0;i<2;i++)await run({role:'chief',projectDir:project,prompt:'审核',definition,mode:'review',onProgress:event=>reads.push(event),isolateSession:true,resume:'author-session',outputSchema:{type:'object',properties:{passed:{type:'boolean'}}}});
   assert.notEqual(options[0].env.CLAUDE_CONFIG_DIR,options[1].env.CLAUDE_CONFIG_DIR);
+  const page = (i,startLine) => options[i].hooks.PostToolUse[0].hooks[0]({
+    tool_name: 'Read', tool_input: { file_path: 'report/a.md' },
+    tool_response: { type: 'text', file: { startLine, numLines: 5, totalLines: 10 } },
+  });
+  await page(0,1);
+  await page(1,6);
+  assert.deepEqual(reads,[]);
+  await page(0,6);
+  assert.deepEqual(reads,[{tool:'Read',file:'report/a.md',status:'succeeded'}]);
+
   for(const o of options){assert.deepEqual(o.tools,['Read','Glob']);assert.equal(o.resume,undefined);assert.equal(o.plugins,undefined);assert.deepEqual(Object.keys(o.mcpServers),['knowledge']);assert.equal((await o.canUseTool('mcp__knowledge__remember',{})).behavior,'deny');assert.equal((await o.canUseTool('Write',{file_path:'report/a.md'})).behavior,'deny');assert.equal((await o.canUseTool('Skill',{skill:'team:test'})).behavior,'deny');assert.equal((await o.canUseTool('StructuredOutput',{passed:true})).behavior,'allow');}
  }finally{await rm(project,{recursive:true,force:true});}
 });

@@ -1,3 +1,4 @@
+import { gateReceipt } from "../review-receipt.mjs";
 import { createArchives, finalArtifactIds } from "./archive.mjs";
 import { inspectDelivery } from "./delivery-quality.mjs";
 import { artifactLabel, taskLabel } from "./presentation.mjs";
@@ -455,52 +456,17 @@ export function createPackageEngine({
             }),
           })),
         )}。只输出审核结论；evidence 中列出每个受检产物 id（无产物时写 plan）及具体依据。`,
-        outputSchema: {
-          type: "object",
-          properties: {
-            passed: { type: "boolean" },
-            summary: { type: "string", maxLength: 240 },
-            blockers: { type: "array", items: { type: "string" } },
-            evidence: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  artifact: { type: "string" },
-                  reason: { type: "string" },
-                },
-                required: ["artifact", "reason"],
-                additionalProperties: false,
-              },
-            },
-          },
-          required: ["passed", "summary", "blockers", "evidence"],
-          additionalProperties: false,
-        },
+        outputSchema: gateReceipt.schema,
       });
     } finally {
       live.delete("review");
       liveActivities.delete(activityId);
     }
     if (p.stopRequested) throw Error("已按要求停下");
-    const v = result?.structured,
-      ids = [...new Set(tasks.flatMap((t) => t.outputs || []))];
+    const ids = [...new Set(tasks.flatMap((t) => t.outputs || []))];
     if (!ids.length) ids.push("plan");
-    if (
-      !result?.ok ||
-      typeof v?.passed !== "boolean" ||
-      !v.summary?.trim() ||
-      !Array.isArray(v.blockers) ||
-      !Array.isArray(v.evidence) ||
-      !ids.every((id) =>
-        v.evidence.some(
-          (e) =>
-            e.artifact === id &&
-            typeof e.reason === "string" &&
-            e.reason.trim(),
-        ),
-      )
-    )
+    const v = result?.ok && gateReceipt.check(result.structured, ids);
+    if (!v)
       throw Error("自动审核没有返回完整依据，请重试审核");
     const requiredReads = tasks
       .flatMap((t) => t.outputs || [])
