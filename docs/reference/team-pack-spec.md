@@ -63,7 +63,25 @@ workflow 具有 entry、coordinator、relations、nodes、maxSteps（默认 80�
 | plan | 规划角色 role、skills、prompt、可选任务 tasks、required、final、next；只读项目资料并加载技能，不开放写入或研究 MCP，Agent 返回 `{rationale,tasks:[{id,after,brief?}]}`；正式任务按验证后的依赖执行 |
 | done | 结束。所有节点都必须可到达结束节点 |
 
-task 可声明 `route: {artifact, field, cases: {ready: "下一节点", revise: "修改节点"}}`，从本步已声明的 JSON 产物读取枚举结果；未知值即停，不执行任意表达式。
+任务在 `outputs` 列出每轮必交的文件。需要按结果分流时，`route` 从其中一个 JSON 文件读取字段值，按 `cases` 选择下一节点。未知值会暂停流程。
+
+如果某个分支还需要附件，在 `route.outputs` 按分支值列出额外的产物 ID。以[拾光归因任务](../../team-packages/short-video-growth/collaboration/workflow.json)为例，下面节选了两个分支。
+
+```json
+{
+  "outputs": ["diagnosis"],
+  "route": {
+    "artifact": "diagnosis",
+    "field": "action",
+    "cases": { "stop-loss": "growth-summary", "scale-l3": "approve-scale-l3" },
+    "outputs": { "scale-l3": ["approval-card"] }
+  }
+}
+```
+
+角色先写归因结果。只有 `action` 为 `scale-l3` 时，Pi 和 SDK 才允许写审批单，并将它纳入本轮校验、任务记录和送审清单。重试或重写归因结果后，需要重新写入命中分支的附件。
+
+附件应在 `manifest.artifacts` 中声明，路径位于角色可写目录，并与固定产物和 `documentHints` 的路径分开。新包的 Pi 任务如果分流到审批关口，需要把该关口的审批依据列入 `outputs` 或相应的 `route.outputs` 分支。
 
 结构化审批关口的 `approvalArtifact` 指向 `manifest.artifacts` 中已声明的 JSON 产物，且须声明 `reject` 去向，不能同时使用 `questions=true`。JSON 可提供 `title`、`triggerEvidence`、`paramDiff`、`impactScope`、`stopLossRule`、`rollbackPlan`；平台从项目工作区安全读取，按这些字段生成飞书 2.0 审批卡。`riskLevel` 为 L0、L1、L2、L3，未填时卡片按 L1 展示；L3 必须同时设置 `release: true`，不能由自动审核推进。`expiresHours` 为 1～168，未填时 12 小时。审批人可批准、在 `paramDiff` 约束内改参，或选择原因驳回；过期卡结单后可从工作台重新生成。工作区中已生成的声明式 HTML 产物会显示独立预览链接，默认使用模型预览端口 4871，与工作台页面分源。
 

@@ -30,11 +30,14 @@ import {
 import {
   initializeWorkspace,
   producedArtifactIds,
+  branchWrites,
+  resolveOutputRoute,
+  currentArtifacts,
   roleDefinition,
   validateOutputs,
   readArtifact,
 } from "./runtime.mjs";
-import { validatePlan, planOutputSchema } from "./schema.mjs";
+import { branchOutputIds, validatePlan, planOutputSchema } from "./schema.mjs";
 import { runAgent } from "../agents/run.mjs";
 import { cardView } from "../workbench/recorder.mjs";
 import { questionCard } from "../flow/cards.mjs";
@@ -233,7 +236,7 @@ export function createPackageEngine({
     new URL(packageArtifactPreviewPath(p.id, artifact.id), previewBase).toString();
   async function readyHtmlPreviews(p, pack) {
     const links = [];
-    for (const artifact of pack.manifest.artifacts) {
+    for (const artifact of currentArtifacts(pack, p)) {
       if (artifact.format !== "html" || !artifact.path.endsWith(".html")) continue;
       try {
         await safeFile(dir(p), artifact.path);
@@ -835,6 +838,8 @@ export function createPackageEngine({
     const outputs = (task.outputs || []).map(
       (id) => pack.manifest.artifacts.find((a) => a.id === id).path,
     ).filter(file => file !== platformOutput);
+    const branchFiles = branchOutputIds(task).map(id => pack.manifest.artifacts.find(a => a.id === id).path);
+    if (task.route?.outputs) definition.branchWrites = branchWrites(pack, task, dir(p));
     const documentArtifactIds = [...new Set([...(task.outputs || []), ...(task.documentHints?.outputs || [])])];
     await record(p, {
       kind: "text",
@@ -859,7 +864,7 @@ export function createPackageEngine({
       if (p.stopRequested) throw Error("已按要求停下");
       const workBrief = await writeTaskBrief(p, task);
       const documentSkills = [...new Set([...task.skills, ...(task.documentHints?.skills || [])])];
-      const documentOutputs = [...new Set([...outputs, ...(task.documentHints?.outputs || [])
+      const documentOutputs = [...new Set([...outputs, ...branchFiles, ...(task.documentHints?.outputs || [])
         .map(id => pack.manifest.artifacts.find(a => a.id === id).path)])];
       const result = await agent({
         role: task.role,
@@ -872,7 +877,7 @@ export function createPackageEngine({
         mode: outputSchema ? "plan" : "work",
         execution: outputSchema ? 'sdk' : task.execution,
         taskSkills: task.skills,
-        taskOutputs: outputs,
+        taskOutputs: [...outputs, ...branchFiles],
         documentSkills,
         documentOutputs,
         outputSchema,
@@ -885,6 +890,7 @@ export function createPackageEngine({
           task.skills.length ? "本轮必须逐一实际调用 Skill 工具加载上述技能；即使同一会话之前调用过、当前只是重试或修改，也要重新调用。仅凭之前的技能上下文修改文件不能通过本步检查。" : "",
           task.documentHints?.outputs.length ? `若本轮产出 ${task.documentHints.outputs.map(id => pack.manifest.artifacts.find(a => a.id === id).path).join("、")}，须加载对应写作 Skill：${task.documentHints.skills.map(s => `team:${s}`).join("、")}。` : "",
           `本步必须交付：${outputs.join("、") || (platformOutput ? `平台在你完成检查后生成 ${platformOutput}，你不能自行写占位文件` : "按任务要求")}。`,
+          definition.branchWrites?.prompt,
           p.error || p.retryError ? `上次未通过：${p.error || p.retryError}` : "",
         ].filter(Boolean).join("\n"),
         timeoutMs: (task.timeoutMinutes || 10) * 60000,
@@ -911,6 +917,7 @@ export function createPackageEngine({
       });
       clearInterval(draftTimer);
       if (!result.ok) throw Error(result.error || "Agent 未完成任务");
+      await definition.branchWrites?.verify();
       for (const skill of task.skills)
         if (!used.has(`team:${skill}`) && !used.has(skill))
           throw Error(`本步必需技能未加载成功：${skill}`);
@@ -1233,16 +1240,7 @@ export function createPackageEngine({
             ? await validateOutputs(pack, node, dir(p), p.visits[p.stage])
             : "next";
         let next = node[outcome];
-        if (node.route) {
-          const a = await readArtifact(pack, dir(p), node.route.artifact),
-            branch = JSON.parse(a.text)?.[node.route.field];
-          if (
-            typeof branch !== "string" ||
-            !Object.hasOwn(node.route.cases, branch)
-          )
-            throw Error("交付文件的分支结果不在工作流声明中");
-          next = node.route.cases[branch];
-        }
+        if (node.route) next = (await resolveOutputRoute(pack, node, dir(p))).next;
         const tasks =
           node.type === "plan"
             ? p.plan.tasks.map(t => completedTask(p, node.tasks.find(x => x.id === t.id)))
@@ -2578,7 +2576,7 @@ export function createPackageEngine({
             const pack = await packForRead(p),
               n = nodeFor(pack, p),
               artifacts = [];
-            for (const a of pack.manifest.artifacts) {
+            for (const a of currentArtifacts(pack, p)) {
               try {
                 const file = await readArtifact(pack, dir(p), a.id);
                 const tasks = pack.workflow.nodes.flatMap((n) => [

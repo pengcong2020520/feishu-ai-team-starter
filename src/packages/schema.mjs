@@ -29,11 +29,28 @@ const task = {
   validator: z.enum(['files', 'web-clarify', 'web-prd', 'web-design', 'web-site', 'web-walkthrough', 'app-verification', 'app-deployment', 'growth-blueprint', 'growth-qc', 'growth-variants', 'growth-diagnosis']).default('files'),
 };
 const catalogueTask = z.object({ id: identifier, name: text, ...task, after: list(identifier).default([]) }).strict();
+const route = z.object({
+  artifact: identifier, field: identifier, cases: z.record(identifier, identifier),
+  outputs: z.record(identifier, z.array(identifier).min(1).max(200)).optional(),
+}).strict();
+
+export function branchOutputIds(task) {
+  return [...new Set(Object.values(task.route?.outputs || {}).flat())];
+}
+
+export function checkBranchApprovals(workflow, task) {
+  for (const [branch, next] of Object.entries(task.route.cases)) {
+    const approval = workflow.nodes.find(n => n.id === next)?.approvalArtifact;
+    if (approval && !task.outputs.includes(approval) && !task.route.outputs?.[branch]?.includes(approval))
+      throw Error(`分支 ${branch} 缺少审批产物 ${approval}，请在 outputs 或 route.outputs 中声明`);
+  }
+}
+
 export const workflowSchema = z.object({
   entry: identifier, coordinator: identifier, maxSteps: z.number().int().min(1).max(200).default(80),
   relations: z.array(z.object({ from: identifier, to: identifier, kind: z.enum(['dispatch', 'handoff', 'review', 'synthesize']) }).strict()).min(1),
   nodes: z.array(z.discriminatedUnion('type', [
-    z.object({ id: identifier, name: text, type: z.literal('task'), ...task, next: identifier, questions: identifier.optional(), route: z.object({ artifact: identifier, field: identifier, cases: z.record(identifier, identifier) }).strict().optional() }).strict(),
+    z.object({ id: identifier, name: text, type: z.literal('task'), ...task, next: identifier, questions: identifier.optional(), route: route.optional() }).strict(),
     z.object({ id: identifier, name: text, type: z.literal('gate'), role: identifier, approval: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/), next: identifier, reject: identifier.optional(), questions: z.boolean().default(false), release: z.boolean().default(false), approvalArtifact: identifier.optional(), riskLevel: z.enum(['L0', 'L1', 'L2', 'L3']).optional(), expiresHours: z.number().min(1).max(168).optional() }).strict(),
     z.object({ id: identifier, name: text, type: z.literal('plan'), role: identifier, skills: list(identifier), prompt: text, tasks: z.array(catalogueTask).min(1).max(30), required: z.array(identifier).min(1), final: identifier, next: identifier }).strict(),
     z.object({ id: identifier, name: text, type: z.literal('done') }).strict(),
@@ -98,7 +115,8 @@ export function validateDefinition(manifest, workflow) {
     const r = roles.get(t.role); if (!r) throw Error(`未知角色 ${t.role}`);
     if (t.role !== w.coordinator && !w.relations.some(x => x.from === w.coordinator && x.to === t.role && x.kind === 'dispatch')) throw Error(`协调者未获授权调度 ${t.role}`);
     for (const s of t.skills) if (!r.skills.includes(s)) throw Error(`任务引用角色未获授权的技能 ${s}`);
-    for (const id of t.outputs) { const a = artifacts.get(id); if (!a || !r.write.some(d => within(d, a.path))) throw Error(`任务产物 ${id} 不在角色写入范围`); }
+    const outputs = [...t.outputs, ...branchOutputIds(t)];
+    for (const id of outputs) { const a = artifacts.get(id); if (!a || !r.write.some(d => within(d, a.path))) throw Error(`任务产物 ${id} 不在角色写入范围`); }
     if (t.documentHints) {
       for (const s of t.documentHints.skills) if (!r.skills.includes(s)) throw Error(`文档参考引用角色未获授权的技能 ${s}`);
       for (const id of t.documentHints.outputs) {
@@ -106,11 +124,21 @@ export function validateDefinition(manifest, workflow) {
         if (!a || a.format !== 'markdown' || !r.write.some(d => within(d, a.path))) throw Error(`文档参考产物 ${id} 不是角色可写的 Markdown`);
       }
     }
+    if (t.route?.outputs) {
+      if (!r.tools.includes('Write') || ['app-verification', 'app-deployment'].includes(t.validator))
+        throw Error('条件产物必须由有写权限的角色任务生成');
+      unique([...outputs, ...(t.documentHints?.outputs || [])].map(id => artifacts.get(id).path), '条件产物路径');
+      for (const [branch, ids] of Object.entries(t.route.outputs)) {
+        if (!Object.hasOwn(t.route.cases, branch)) throw Error(`条件产物引用未知分支 ${branch}`);
+        unique(ids, '分支产物');
+      }
+      checkBranchApprovals(w, t);
+    }
     if (t.execution === 'pi') {
       const lightTools = new Set(['Read', 'Write', 'Edit', 'Glob', 'Skill']);
       if (!r.tools.includes('Read') || !r.tools.includes('Write')) throw Error('Pi 文本任务角色必须具有 Read 和 Write 权限');
       if ([...t.skills, ...(t.documentHints?.skills || [])].some(id => skills.get(id).tools.some(tool => !lightTools.has(tool)))) throw Error('Pi 文本任务的技能不能要求网络、计算或执行工具');
-      if ([...t.outputs, ...(t.documentHints?.outputs || [])].some(id => !['markdown', 'text', 'json'].includes(artifacts.get(id).format) || !/\.(md|txt|csv|json)$/.test(artifacts.get(id).path))) throw Error('Pi 文本任务只能交付 .md、.txt、.csv 或 .json');
+      if ([...outputs, ...(t.documentHints?.outputs || [])].some(id => !['markdown', 'text', 'json'].includes(artifacts.get(id).format) || !/\.(md|txt|csv|json)$/.test(artifacts.get(id).path))) throw Error('Pi 文本任务只能交付 .md、.txt、.csv 或 .json');
       if (['app-verification', 'app-deployment', 'web-site'].includes(t.validator)) throw Error('测试、部署或网页构建节点不能声明 Pi 文本执行');
     }
   };

@@ -46,10 +46,14 @@
     {
       "id": "growth-diagnose", "name": "24 小时赛马归因", "type": "task",
       "role": "growth", "skills": ["growth-diagnose"], "execution": "pi",
-      "prompt": "逐数引用 inputs/metrics-24h.json 的当前 variants 指标，按团队五档矩阵裁决。若 action=scale-l3，同时写 approvals/approval-card.json；其他分支不生成放量审批单。",
+      "prompt": "逐数引用 inputs/metrics-24h.json 的当前 variants 指标，按团队五档矩阵裁决。先写归因结果，再按命中的分支交付。",
       "outputs": ["diagnosis"], "validator": "growth-diagnosis",
       "next": "growth-summary",
-      "route": { "artifact": "diagnosis", "field": "action", "cases": { "mutate-hook": "variants-render", "trim-middle": "variants-render", "boost-cta": "variants-render", "stop-loss": "growth-summary", "scale-l3": "approve-scale-l3" } }
+      "route": {
+        "artifact": "diagnosis", "field": "action",
+        "cases": { "mutate-hook": "variants-render", "trim-middle": "variants-render", "boost-cta": "variants-render", "stop-loss": "growth-summary", "scale-l3": "approve-scale-l3" },
+        "outputs": { "scale-l3": ["approval-card"] }
+      }
     },
     {
       "id": "approve-scale-l3", "name": "人工确认 L3 放量", "type": "gate",

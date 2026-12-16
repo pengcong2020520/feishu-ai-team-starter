@@ -2,6 +2,7 @@ import { mkdir, writeFile, readFile, rename, realpath, stat } from 'node:fs/prom
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { safeFile, inside } from './store.mjs';
+import { branchOutputIds } from './schema.mjs';
 import { teamPages } from '../knowledge/wiki.mjs';
 import { validatePrd, validateQuestions, validateDesign, validateSite, validateWalkthrough } from '../flow/validate.mjs';
 import { growthValidators } from './growth-validators.mjs';
@@ -41,7 +42,8 @@ export async function initializeWorkspace(pack, directory) {
 }
 // 只从已声明的产物中选取本次交付，避免把目录里的旧稿、历史提问一并送审。
 export async function producedArtifactIds(pack, task, directory, outcome = 'next') {
-  const ids = new Set(task.outputs || []);
+  const { outputs } = task.route?.outputs ? await resolveOutputRoute(pack, task, directory) : task;
+  const ids = new Set(outputs || []);
   if (task.validator === 'web-clarify') {
     // 老包没有 documentHints，按 validateQuestions / validatePrd 对应的实际路径解析。
     const paths = outcome === 'questions'
@@ -62,9 +64,69 @@ export async function producedArtifactIds(pack, task, directory, outcome = 'next
   return [...ids];
 }
 
+// 送审记录可能已含上一次命中的分支。只用当前选择文件决定本次的附加产物。
+export async function resolveOutputRoute(pack, task, directory) {
+  const { route, outputs = [] } = task;
+  if (!route) return { outputs };
+  const selection = await readArtifact(pack, directory, route.artifact);
+  const branch = JSON.parse(selection.text)?.[route.field];
+  if (typeof branch !== 'string' || !Object.hasOwn(route.cases, branch))
+    throw Error('交付文件的分支结果不在工作流声明中');
+  const conditional = branchOutputIds(task);
+  return {
+    next: route.cases[branch],
+    outputs: [...outputs.filter(id => !conditional.includes(id)), ...(route.outputs?.[branch] || [])],
+  };
+}
+
+// 旧文件保留作历史证据，当前列表只展示最近一轮命中的分支产物。
+export function currentArtifacts(pack, project) {
+  const inactive = new Set();
+  for (const node of pack.workflow?.nodes || []) {
+    if (!node.route?.outputs) continue;
+    for (const id of branchOutputIds(node)) {
+      const last = project.history?.findLast(h => h.node === node.id || h.outputs?.includes(id));
+      if (!last?.outputs?.includes(id)) inactive.add(id);
+    }
+  }
+  return inactive.size ? pack.manifest.artifacts.filter(a => !inactive.has(a.id)) : pack.manifest.artifacts;
+}
+
+// 仅在声明了分支产物的任务中启用。每次执行独立记录成功写入，重试不沿用旧审批单。
+export function branchWrites(pack, task, directory) {
+  const pathOf = id => pack.manifest.artifacts.find(a => a.id === id).path;
+  const { route } = task;
+  const selector = pathOf(route.artifact);
+  const fixed = new Set([...task.outputs, ...(task.documentHints?.outputs || [])].map(pathOf));
+  const written = new Set();
+  return {
+    prompt: `先写 ${selector}，再按 ${route.field} 的取值写对应附加文件：` +
+      Object.entries(route.outputs).map(([key, ids]) => `${key} → ${ids.map(pathOf).join('、')}`).join('；') +
+      '。未命中的分支不写；每次重写选择文件后都要重新写命中的附加文件。',
+    async allows(file) {
+      if (fixed.has(file)) return true;
+      if (!written.has(selector)) return false;
+      const { outputs } = await resolveOutputRoute(pack, task, directory);
+      return outputs.some(id => pathOf(id) === file);
+    },
+    record(file) {
+      if (file === selector) written.clear();
+      written.add(file);
+    },
+    async verify() {
+      const { outputs } = await resolveOutputRoute(pack, task, directory);
+      for (const file of outputs.map(pathOf))
+        if ((file === selector || !fixed.has(file)) && !written.has(file))
+          throw Error(`本轮分支未实际写入：${file}`);
+    },
+  };
+}
+
 export async function validateOutputs(pack, node, directory, round = 1, { skipPlatform = false } = {}) {
   // 只检查交付文件。测试和发布属于平台 Hook，不在可重试的校验器内执行。
-  for (const id of node.outputs) {
+  const { outputs, next } = node.route?.outputs
+    ? await resolveOutputRoute(pack, node, directory) : node;
+  for (const id of outputs) {
     const a = pack.manifest.artifacts.find(a => a.id === id);
     if (skipPlatform && ({ 'app-verification': 'qa/verification.json', 'app-deployment': 'release/deployment.json' })[node.validator] === a.path) continue;
     const file = await safeFile(directory, a.path), bytes = await readFile(file);
@@ -82,11 +144,13 @@ export async function validateOutputs(pack, node, directory, round = 1, { skipPl
   if (validator) { const result = await validator(directory); if (!result.ok) throw Error(result.errors.join('；')); }
   const growth = growthValidators[node.validator];
   if (growth) {
-    const outputPaths = (node.outputs || []).map(id => pack.manifest.artifacts.find(item => item.id === id)?.path).filter(Boolean);
+    const outputPaths = outputs.map(id => pack.manifest.artifacts.find(item => item.id === id)?.path).filter(Boolean);
+    const approvalId = pack.workflow?.nodes.find(n => n.id === next)?.approvalArtifact;
+    const approvalPath = approvalId && pack.manifest.artifacts.find(a => a.id === approvalId)?.path;
     const knowledgePage = node.validator === 'growth-variants'
       ? pack.manifest.knowledge?.pages.find(page => page.id === 'compliance-rules' && page.status === 'confirmed') : null;
     const knowledgeMarkdown = knowledgePage ? pack.files?.get(knowledgePage.path)?.toString() : undefined;
-    const result = await growth(directory, { outputPaths, knowledgeMarkdown });
+    const result = await growth(directory, { outputPaths, knowledgeMarkdown, approvalPath });
     if (!result.ok) throw Error(result.errors.join('；'));
   }
   return 'next';

@@ -1,13 +1,46 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, symlink, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, symlink, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRunAgent, runAgent } from '../src/agents/run.mjs';
 import { acquireCapacity } from '../src/agents/capacity.mjs';
 import { roles } from '../src/agents/roles.mjs';
+import { branchWrites, initializeWorkspace, roleDefinition } from '../src/packages/runtime.mjs';
+import { loadPackage } from '../src/packages/store.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+test('条件任务切到 SDK 时，仍按当前分支和成功写入记录授权', async () => {
+  const runtime = await mkdtemp(path.join(root, 'test-project-'));
+  try {
+    const projectDir = path.join(runtime, 'workspace/growth');
+    const pack = await loadPackage(path.join(root, 'team-packages/short-video-growth'));
+    const task = pack.workflow.nodes.find(n => n.id === 'growth-diagnose');
+    await initializeWorkspace(pack, projectDir);
+    const definition = await roleDefinition(pack, task.role, runtime);
+    definition.branchWrites = branchWrites(pack, task, projectDir);
+    let options;
+    const fake = async function* (args) { options = args.options; yield { type: 'result', subtype: 'success' }; };
+    const result = await createRunAgent(fake)({ role: task.role, projectDir, prompt: '提交审批依据', definition, runtimeRoot: runtime });
+    assert.ok(result.ok, result.error);
+    const selector = 'experiment/diagnosis.json', card = 'approvals/approval-card.json';
+    const canWrite = async file => (await options.canUseTool('Write', { file_path: file })).behavior;
+    const submit = async (file, value) => {
+      await writeFile(path.join(projectDir, file), JSON.stringify(value));
+      const hook = options.hooks.PostToolUse.find(h => new RegExp(h.matcher).test('Write'));
+      await hook.hooks[0]({ tool_name: 'Write', tool_input: { file_path: file }, tool_response: {} });
+    };
+    assert.equal(await canWrite(selector), 'allow');
+    assert.equal(await canWrite(card), 'deny');
+    await submit(selector, { action: 'scale-l3' });
+    assert.equal(await canWrite('experiment/other.json'), 'deny');
+    assert.equal(await canWrite(card), 'allow');
+    await submit(card, { riskLevel: 'L3' });
+    await definition.branchWrites.verify();
+    await submit(selector, { action: 'stop-loss' });
+    assert.equal(await canWrite(card), 'deny');
+  } finally { await rm(runtime, { recursive: true, force: true }); }
+});
 test('SDK 正式文档只带当前任务 Skill 的专属写作参考', async () => {
   const project = await mkdtemp(path.join(root, 'test-project-')), captured = [];
   const resource = path.join(root, 'team-packages/app-studio/skills/architecture/references/document-profile.md');
