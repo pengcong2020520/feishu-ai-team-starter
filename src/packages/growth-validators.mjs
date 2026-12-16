@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { safeFile } from './store.mjs';
+import { validateApprovalParamDiff } from './approval-card.mjs';
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const own = (value, key) => (isObject(value) && Object.hasOwn(value, key) ? value[key] : undefined);
@@ -475,13 +476,41 @@ function compareMetrics(actual, expected, label, errors) {
   }
 }
 
-function validateApproval(card, relative, errors) {
+function validateApproval(card, relative, errors, diagnosis, deltas) {
   if (!isObject(card)) { errors.push(`${relative}：应为对象`); return; }
   if (card.riskLevel !== 'L3') errors.push(`${relative}.riskLevel：必须是 L3`);
   requireString(own(card, 'impactScope'), `${relative}.impactScope`, errors);
   for (const key of ['triggerEvidence', 'stopLossRule', 'rollbackPlan']) if (!plain(own(card, key))) errors.push(`${relative}.${key}：必填`);
   const diff = own(card, 'paramDiff');
-  if (!isObject(diff) || !isObject(diff.before) || !isObject(diff.after) || !Object.keys(diff.before).length || !Object.keys(diff.after).length) errors.push(`${relative}.paramDiff：必须同时给出 before 和 after`);
+  const label = `${relative}.paramDiff`;
+  if (!isObject(diff) || !isObject(diff.before) || !isObject(diff.after) || !Object.keys(diff.before).length || !Object.keys(diff.after).length) {
+    errors.push(`${label}：必须同时给出 before 和 after`);
+    return;
+  }
+  let field;
+  try { field = validateApprovalParamDiff(diff).targetField; }
+  catch (error) { errors.push(`${label}：${error.message}`); return; }
+
+  // 这里只核对原提案。人工关口的最终改参单独保存在审批决定中。
+  const budgetFields = [...Object.keys(diff.before), ...Object.keys(diff.after)].filter(key => /budget|预算/i.test(key));
+  if (!budgetFields.length && multiStore(diagnosis) && deltas.every(delta => delta === 0)) return;
+  if (!budgetFields.includes(field) || budgetFields.some(key => key !== field)) {
+    errors.push(`${label}：须明确唯一的可改预算字段`);
+    return;
+  }
+  const before = own(diff.before, field), after = own(diff.after, field);
+  if (![before, after].every(value => Number.isFinite(value) && value >= 0)) {
+    errors.push(`${label}.${field}：预算前后值必须是非负有限数字`);
+    return;
+  }
+  if (after < diff.min || after > diff.max) errors.push(`${label}：提议预算超出可改范围`);
+  if (Object.hasOwn(diagnosis, 'currentBudgetCny') && before !== diagnosis.currentBudgetCny)
+    errors.push(`${label}.before：与诊断 currentBudgetCny 不一致`);
+  if (Object.hasOwn(diagnosis, 'proposedBudgetCny') && after !== diagnosis.proposedBudgetCny)
+    errors.push(`${label}.after：与诊断 proposedBudgetCny 不一致`);
+  // 旧诊断可能只给增量。跨店且不调预算时允许省略。
+  if ((!deltas.length && before !== after) || deltas.some(delta => !sameNumber(delta, after - before)))
+    errors.push(`${label}：请在诊断中填写与审批单相符的预算增量或 currentBudgetCny 和 proposedBudgetCny`);
 }
 
 export async function validateGrowthDiagnosis(directory, options = {}) {
@@ -530,7 +559,7 @@ export async function validateGrowthDiagnosis(directory, options = {}) {
   }
   if (action === 'scale-l3') {
     const card = await readJson(directory, approvalPath, errors);
-    if (card) validateApproval(card, approvalPath, errors);
+    if (card) validateApproval(card, approvalPath, errors, diagnosis, deltas);
   }
   return done(errors);
 }
