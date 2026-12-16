@@ -965,14 +965,16 @@ export function createPackageEngine({
           await validateOutputs(pack, task, dir(p), round, { skipPlatform: true });
           await runPlatformHook({ project: p, node: task, pack, directory: dir(p), save: () => save(p.id) });
         }
-        const outcome = await validateOutputs(pack, task, dir(p), round);
-        // 分支去向和交付清单取自同一次选择，避免分别读取选择文件。
+        // 校验、分支去向和交付清单取自同一次选择。
         let selected = task;
         if (task.route) {
-          const { next, outputs } = await resolveOutputRoute(pack, task, dir(p));
+          const { branch, next, outputs } = await resolveOutputRoute(pack, task, dir(p));
+          delivery.branch = branch;
           delivery.next = next;
-          selected = { ...task, outputs, route: undefined };
-        } else if (outcome !== "next") delivery.next = task[outcome];
+          selected = { ...task, next, outputs, route: undefined };
+        }
+        const outcome = await validateOutputs(pack, selected, dir(p), round);
+        if (!task.route && outcome !== "next") delivery.next = task[outcome];
         const produced = await producedArtifactIds(pack, selected, dir(p), outcome);
         delivery.outputs = produced;
         for (const id of task.documentHints?.outputs || []) {
@@ -1277,12 +1279,21 @@ export function createPackageEngine({
           await save(p.id);
         }
         if (p.stopRequested) throw Error("已按要求停下");
+        let selected = node;
+        if (node.route) {
+          const choice = await resolveOutputRoute(pack, node, dir(p));
+          const receipt = p.history.findLast(h => h.node === node.id && h.task === node.id);
+          if (receipt?.branch !== undefined && receipt.branch !== choice.branch) {
+            p.taskCompleted = false;
+            throw Error("交付后的分支选择已变化，请重试当前任务并重新提交产物");
+          }
+          selected = { ...node, ...choice, route: undefined };
+        }
         const outcome =
           node.type === "task"
-            ? await validateOutputs(pack, node, dir(p), p.visits[p.stage])
+            ? await validateOutputs(pack, selected, dir(p), p.visits[p.stage])
             : "next";
-        let next = node[outcome];
-        if (node.route) next = (await resolveOutputRoute(pack, node, dir(p))).next;
+        const next = node.route ? selected.next : node[outcome];
         const tasks =
           node.type === "plan"
             ? p.plan.tasks.map(t => completedTask(p, node.tasks.find(x => x.id === t.id)))

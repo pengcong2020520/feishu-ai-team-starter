@@ -74,6 +74,7 @@ export async function resolveOutputRoute(pack, task, directory) {
     throw Error('交付文件的分支结果不在工作流声明中');
   const conditional = branchOutputIds(task);
   return {
+    branch,
     next: route.cases[branch],
     outputs: [...outputs.filter(id => !conditional.includes(id)), ...(route.outputs?.[branch] || [])],
   };

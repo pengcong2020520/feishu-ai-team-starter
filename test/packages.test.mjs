@@ -687,3 +687,40 @@ test('执行名额释放后工作台由排队恢复执行，完成后不保留�
   } finally {resume.resolve();finish.resolve();await engine.waitForIdle(p.id);}
   const completed=(await engine.snapshot())[0];assert.equal(completed.activities.writer.status,'done');assert.deepEqual(completed.running,[]);assert.equal(completed.stage,'scope');
 }));
+
+test('写入回执后选择文件被改动，暂停在原任务，重试按新交付推进', () => fixture(async root => {
+  const source = path.join(root, 'source');
+  await cp('examples/team-package', source, { recursive: true });
+  const manifest = JSON.parse(await readFile(path.join(source, 'manifest.json')));
+  const workflow = JSON.parse(await readFile(path.join(source, manifest.workflow)));
+  const file = 'drafts/decision.json';
+  manifest.artifacts.push({ id: 'choice', name: '分支', format: 'json', path: file });
+  workflow.nodes[0].outputs.push('choice');
+  workflow.nodes[0].route = { artifact: 'choice', field: 'result', cases: { ready: 'scope', revise: 'draft' } };
+  await put(source, 'manifest.json', manifest);
+  await put(source, manifest.workflow, workflow);
+  const lock = await installPackage(source, root);
+  const recorder = createRecorder(root);
+  const add = recorder.add;
+  let changed = false, delivered = false;
+  recorder.add = async (chat, row) => {
+    if (delivered && !changed && row.kind === 'text' && row.role === 'writer') {
+      changed = true;
+      await put(path.join(root, 'workspace', row.projectId), file, { result: 'ready' });
+    }
+    return add(chat, row);
+  };
+  const engine = createPackageEngine({ root, recorder, agent: async args => {
+    await put(args.projectDir, file, { result: changed ? 'ready' : 'revise' });
+    delivered = true;
+    return fake(args);
+  } });
+  const { id } = await engine.create({ package: lock, text: '分支回验' });
+  const paused = await engine.waitForIdle(id);
+  assert.equal(paused.stage, 'draft');
+  assert.match(paused.error, /分支选择已变化/);
+  await press(engine, paused, 'retry');
+  const current = await engine.waitForIdle(id);
+  assert.equal(current.stage, 'scope', current.error);
+  assert.deepEqual(current.history.map(row => row.next), ['draft', 'scope']);
+}));
