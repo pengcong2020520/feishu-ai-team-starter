@@ -1,7 +1,8 @@
 import { createGroupInbox, groupIntake } from "./group-inbox.mjs";
 import { gateReceipt } from "../review-receipt.mjs";
 import { createArchives, finalArtifactIds } from "./archive.mjs";
-import { inspectDelivery } from "./delivery-quality.mjs";
+import { isDeepStrictEqual } from "node:util";
+import { inspectDelivery, reviewReferences } from "./delivery-quality.mjs";
 import { artifactLabel, taskLabel } from "./presentation.mjs";
 import {
   routingSchema,
@@ -399,16 +400,27 @@ export function createPackageEngine({
     for (const t of tasks)
       for (const id of t.outputs || [])
         files[id] = (await readArtifact(pack, dir(p), id)).text;
-    if (!Object.keys(files).length)
-      files.plan = JSON.stringify(
-        p.plan
-          ? {
-              node: p.plan.node,
-              tasks: p.plan.tasks,
-              rationale: p.plan.rationale,
-            }
-          : { demand: p.demand },
-      );
+    if (!Object.keys(files).length && p.plan) {
+      // The persisted plan drives scheduling. A changed review copy must
+      // never authorize work the reviewer was not shown.
+      const { node, tasks: selected, rationale } = p.plan;
+      const expected = { node, tasks: selected, rationale, completed: [] };
+      const target = "context/plan.json";
+      let shown;
+      try {
+        const file = await safeFile(dir(p), target);
+        shown = JSON.parse(await readFile(file, "utf8"));
+      } catch (error) {
+        if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+      }
+      if (!isDeepStrictEqual(shown, expected)) {
+        await atomicJson(path.join(dir(p), target), expected);
+        throw Error("协作计划与执行记录不一致，已恢复原计划，请重新审核");
+      }
+      files.plan = JSON.stringify({ node, tasks: selected, rationale });
+    } else if (!Object.keys(files).length) {
+      files.plan = JSON.stringify({ demand: p.demand });
+    }
     return createHash("sha256").update(JSON.stringify(files)).digest("hex");
   }
   async function checkpoint(p, pack, key, tasks, label) {
@@ -488,7 +500,7 @@ export function createPackageEngine({
           )
             readFiles.add(path.resolve(dir(p), event.file));
         },
-        prompt: `审核项目「${p.name}」的「${label}」。目标：${p.demand}。最新修改意见：${p.feedback || "无"}。先读 ${reviewBrief}、context/plan.json（若存在）和本次实际文件；需要核对历史发言时再读 context/discussion.md。按各任务专业技能的要求检查范围、逻辑、事实依据、缺口与交付一致性。不得编造真人已确认；缺证据或重要问题时 passed=false。计划审核应检查角色、依赖及需求覆盖。文件与任务：${JSON.stringify(
+        prompt: reviewReferences(pack, tasks) + `审核项目「${p.name}」的「${label}」。目标：${p.demand}。最新修改意见：${p.feedback || "无"}。先读 ${reviewBrief}、context/plan.json（若存在）和本次实际文件；需要核对历史发言时再读 context/discussion.md。按各任务专业技能的要求检查范围、逻辑、事实依据、缺口与交付一致性。不得编造真人已确认；缺证据或重要问题时 passed=false。计划审核应检查角色、依赖及需求覆盖。文件与任务：${JSON.stringify(
           tasks.map((t) => ({
             name: t.name,
             prompt: t.prompt,

@@ -18,6 +18,12 @@ async function prepare(root, mode, judge=()=>true, behavior={}) {
  const agent=async args=>{
   if(args.outputSchema?.properties?.artifacts) return fakeDelivery(args);
   calls.push(args.mode+':'+args.role);
+  if (args.mode === 'review' && behavior.changePlan && args.prompt.includes('文件与任务：[]')) {
+    behavior.changePlan = false;
+    const planFile = path.join(args.projectDir, 'context/plan.json');
+    await writeFile(planFile, JSON.stringify({ node: 'wrong', tasks: [] }));
+    await readFile(planFile);
+  }
   if(args.mode==='review') {assert.deepEqual(args.definition.write,[]);assert.deepEqual(args.definition.tools,['Read','Glob']);assert.equal(args.resume,undefined);const records=JSON.parse(args.prompt.split('文件与任务：')[1].split('。只输出')[0]);if(!behavior.skipReads)for(const a of records.flatMap(r=>r.artifacts))args.onProgress?.({tool:'Read',file:path.join(args.projectDir,a.path),status:'succeeded'});if(!behavior.skipReads)args.onProgress?.({tool:'Read',file:path.join(args.projectDir,'context/plan.json'),status:'succeeded'});const ids=records.flatMap(r=>r.artifacts.map(a=>a.id));if(!ids.length)ids.push('plan');return {ok:true,structured:{passed:judge(),summary:'检查依据与范围',blockers:judge()?[]:['证据缺失'],evidence:ids.map(artifact=>({artifact,reason:'已核对文件中的范围与来源'}))}};}
   for(const s of args.definition.skills)args.onProgress?.({tool:'Skill',file:s,status:'succeeded'});
   if(args.mode==='plan')return {ok:true,text:'计划',structured:{rationale:'分工核对、汇总',tasks}};
@@ -78,6 +84,8 @@ test('筑页自动审核区分提问与首版 PRD，逐件核对读取、依据�
   const agent = async args => {
     if (args.mode === 'review') {
       reviews++;
+      assert.match(args.prompt, /单页网页 PRD 写作参考/);
+      assert.doesNotMatch(args.prompt, /走查写作参考/);
       const [{ artifacts }] = JSON.parse(args.prompt.split('文件与任务：')[1].split('。只输出')[0]);
       const evidence = [];
       for (const artifact of artifacts) {
@@ -155,4 +163,31 @@ test('条件文档按声明和实际文件选择，历史网页包按路径解�
   const legacy = { validator: 'web-clarify', outputs: [] };
   assert.deepEqual(await producedArtifactIds(pack, legacy, root, 'questions'), ['ask']);
   assert.deepEqual(await producedArtifactIds(pack, legacy, root), ['spec', 'states', 'checks']);
+}));
+
+test('自动审核期间计划副本变化时恢复执行记录，重审后仅执行一次', () => fixture(async root => {
+  const { e, p, calls } = await prepare(root, 'auto', () => true, { changePlan: true });
+  assert.match(p.error, /已恢复原计划/);
+  assert.equal(calls.includes('work:equity'), false);
+  const current = JSON.parse(await readFile(path.join(root, 'workspace', p.id, 'context/plan.json')));
+  assert.deepEqual(current.tasks, p.plan.tasks);
+  await press(e, p, 'retry');
+  const after = await e.waitForIdle(p.id);
+  assert.equal(after.stage, 'done', after.error);
+  assert.equal(calls.filter(call => call === 'plan:chief').length, 1);
+  assert.equal(calls.filter(call => call === 'work:equity').length, 1);
+}));
+
+test('人工确认前损坏的计划文件不能批准，恢复后可按原计划继续', () => fixture(async root => {
+  const { e, p, calls } = await prepare(root, 'human');
+  await press(e, p, 'confirm');
+  const pending = await e.waitForIdle(p.id);
+  const file = path.join(root, 'workspace', p.id, 'context/plan.json');
+  await writeFile(file, '{');
+  await assert.rejects(press(e, pending, 'confirm'), /已恢复原计划/);
+  assert.equal(calls.includes('work:equity'), false);
+  assert.deepEqual(JSON.parse(await readFile(file)).tasks, pending.plan.tasks);
+  await press(e, pending, 'confirm');
+  await e.waitForIdle(p.id);
+  assert.equal(calls.filter(call => call === 'work:equity').length, 1);
 }));

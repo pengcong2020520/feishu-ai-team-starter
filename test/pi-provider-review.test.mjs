@@ -116,6 +116,8 @@ test('成品检查通过真实 Pi 读取工具和回执解析，分页漏读不�
       makeAgent: ({ tools }) => ({
         async prompt(prompt) {
           assert.match(prompt, /"artifacts"/);
+          assert.match(prompt, /三句项目简报校对稿/);
+          assert.doesNotMatch(prompt, /三句项目简报初稿/);
           const read = tools.find(t => t.name === 'read_project');
           for (const offset of offsets) await read.execute('call', { file, offset });
         },
