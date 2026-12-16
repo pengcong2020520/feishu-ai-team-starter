@@ -52,7 +52,8 @@ export function createTeam({ root = process.cwd(), env = process.env, credential
   packageProjects = projects || createProjectManager({ root, feishu, recorder, env });
   packages = createPackageEngine({ root, feishu, recorder, projects: packageProjects, changeFeed, workbenchBase, previewBase, bindings: id => readBindings(root, id), ...(agent ? { agent } : {}) });
   lobby = createPackageLobby({ root, engine: packages, projects: packageProjects, feishu, recorder });
-  packages.newProject = event => lobby.message(event);
+  packages.newProject = lobby.message;
+  packages.isCurrentProposal = lobby.isCurrent;
   flow.packageLobby = lobby;
   flow.packages = packages;
   flow.packageProjects = packageProjects;

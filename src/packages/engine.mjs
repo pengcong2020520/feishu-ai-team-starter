@@ -1473,7 +1473,8 @@ export function createPackageEngine({
       return feishu.sendText(p.chatId, text, botFor(p, coordinator));
     };
     if (item.delivery) {
-      const { offerId } = item.delivery;
+      const { offerId, proposalId } = item.delivery;
+      if (proposalId && !(await api.isCurrentProposal?.(p.chatId, proposalId))) return;
       if (offerId && (p.contextProposal?.cardId !== offerId ||
           p.contextProposal.stamp !== contextStamp(p))) return;
       const messageId = await deliverGroupCard(p, job);
@@ -1481,7 +1482,11 @@ export function createPackageEngine({
         p.contextProposal.replyId = messageId;
         await save(p.id);
       }
-      return;
+      if (!item.proposalPending) return;
+      checkpoint({ delivery: null });
+    }
+    if (item.proposalPending) {
+      return notice("开工卡还未发出。如仍需新建项目，请重新发送需求并在新卡上确认。");
     }
     // A restart may race with approval, sync or project creation. Do not replay actions.
     const command = ["停下", "停止", "重试", "同步文档"].includes(event.text.trim());
@@ -1538,6 +1543,22 @@ export function createPackageEngine({
     const sent = await feishu.sendCard(p.chatId, card, bot, { uuid });
     if (!sent) throw Error("飞书未返回回复卡标识");
     return sent;
+  }
+
+  async function offerNewProject(p, event, role, job) {
+    const request = { ...event, role: botFor(p, role), sourceProjectId: p.id };
+    if (!job) return api.newProject(request);
+    // Keep approval creation separate from replayable card delivery.
+    job.save({ action: true, delivery: null, proposalPending: true });
+    const handled = await api.newProject(request, async (card, proposalId) => {
+      job.save({
+        delivery: { role, card, proposalId }, uuid: proposalId,
+        remoteReplyId: null, proposalPending: false,
+      });
+      await deliverGroupCard(p, job);
+    });
+    if (handled === false) throw Error("开工卡未找到当前团队");
+    return handled;
   }
 
   const api = {
@@ -2219,12 +2240,7 @@ export function createPackageEngine({
         role === pack.workflow.coordinator &&
         !!api.newProject;
       if (canStart && newProjectRequest(event.text)) {
-        job?.save({ action: true });
-        return api.newProject({
-          ...event,
-          role: botFor(p, role),
-          sourceProjectId: p.id,
-        });
+        return offerNewProject(p, event, role, job);
       }
       if (event.text.trim() === "同步文档") {
         await api.syncDocuments(event);
@@ -2236,7 +2252,7 @@ export function createPackageEngine({
       const replyId = job?.item.uuid || randomUUID();
       let remoteReplyId = job?.item.remoteReplyId,
         replyWrites = Promise.resolve();
-      const reply = (label, text) => {
+      const reply = (label, text, proposalPending = false) => {
         const writing = replyWrites.then(async () => {
           const links =
             label === "回复"
@@ -2264,7 +2280,7 @@ export function createPackageEngine({
             links,
           });
           if (job && ["回复", "这次回复未完成"].includes(label)) {
-            job.save({ delivery: { role, card } });
+            job.save({ delivery: { role, card }, proposalPending });
             await deliverGroupCard(p, job);
             return;
           }
@@ -2419,26 +2435,17 @@ export function createPackageEngine({
             return;
           }
           const text = result.structured?.reply || result.text;
-          await reply("回复", text);
+          const proposal = result.structured?.proposal;
+          const start = mayStart && proposal?.action === "start" &&
+            typeof proposal.detail === "string" && !!proposal.detail.trim() &&
+            proposal.detail.length <= 4000;
+          await reply("回复", text, start);
           if (p.lastChatFailure?.role === role) {
             delete p.lastChatFailure;
             await save(p.id);
           }
-          const proposal = result.structured?.proposal;
-          if (
-            mayStart &&
-            nodeFor(pack, p).type === "done" &&
-            proposal?.action === "start" &&
-            typeof proposal.detail === "string" &&
-            proposal.detail.trim() &&
-            proposal.detail.length <= 4000
-          ) {
-            await api.newProject({
-              ...event,
-              text: proposal.detail,
-              role: botFor(p, role),
-              sourceProjectId: p.id,
-            });
+          if (start && nodeFor(pack, p).type === "done") {
+            await offerNewProject(p, { ...event, text: proposal.detail }, role, job);
           }
         });
       conversations.set(p.id, task);

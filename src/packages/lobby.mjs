@@ -19,7 +19,11 @@ export function createPackageLobby({ root, engine, projects, feishu, recorder })
   const ready = readFile(file, 'utf8').then(s => { state = JSON.parse(s); }).catch(e => { if (e.code !== 'ENOENT') throw e; });
   const save = () => { const value = structuredClone(state); const task = writes.then(() => atomicJson(file, value)); writes = task.catch(() => {}); return task; };
   return {
-    async message(event) {
+    async isCurrent(chatId, cardId) {
+      await ready;
+      return state.proposals[chatId]?.cardId === cardId && !pending.has(chatId);
+    },
+    async message(event, deliver) {
       if (event.senderType && event.senderType !== 'user') return true;
       await ready;
       const packages = latestPackages(await listPackages(root)), bindings = await readBindings(root);
@@ -30,7 +34,14 @@ export function createPackageLobby({ root, engine, projects, feishu, recorder })
       const pack = candidates[0], proposal = { cardId: randomUUID(), requestId: randomUUID(), text: event.text, name: projectLabel(event.text), role: event.role, package: { id: pack.id, version: pack.version, hash: pack.hash }, identity: event.identity, source: event.source || 'feishu', sourceProjectId: event.sourceProjectId };
       if (pending.has(event.chatId)) { await feishu.sendText(event.chatId, '正在创建刚才确认的项目，请稍后到新群继续。', event.role); return true; }
       state.proposals[event.chatId] = proposal; await save();
-      await feishu.sendCard(event.chatId, teamCard({ title: `${pack.name} · 要开始做吗？`, text: `建议群名：${projectGroupName(proposal.name, pack.name)}\n有同名项目时会自动加编号。\n\n${event.text}`, buttons: [{ label: '就按这个开始', primary: true, value: { action: 'package_start', projectId: 'new', stage: 'new', cardId: proposal.cardId } }] }), event.role);
+      const card = teamCard({
+        title: `${pack.name} · 要开始做吗？`,
+        text: `建议群名：${projectGroupName(proposal.name, pack.name)}\n有同名项目时会自动加编号。\n\n${event.text}`,
+        buttons: [{ label: '就按这个开始', primary: true,
+          value: { action: 'package_start', projectId: 'new', stage: 'new', cardId: proposal.cardId } }],
+      });
+      if (deliver) await deliver(card, proposal.cardId);
+      else await feishu.sendCard(event.chatId, card, event.role);
       return true;
     },
     async action(event) {
