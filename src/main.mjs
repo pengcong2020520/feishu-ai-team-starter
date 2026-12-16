@@ -36,6 +36,7 @@ const { mode, flow, feishu, recorder } = createTeam({ credentials: allCredential
 const preview = await startPreview({ flow, feishu, recorder, host: process.env.PREVIEW_HOST || '127.0.0.1', previewBase, workbenchPort: port, modelPort: port + 1 });
 try {
   await feishu.start();
+  await flow.packages.resumeGroupMessages();
   flow.packages.startDocumentPolling();
   console.log(`启动时 ${feishu.connectedRoles().length} 个机器人已连上飞书；后续扫码的角色会加入当前服务`);
   console.log(`当前版本：${teamModeNames[mode]}`);

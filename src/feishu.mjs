@@ -63,8 +63,8 @@ export function createFeishu({ credentials, onMessage, onAction, onDiscussion, o
       if (record) await recorder?.add(chatId, { kind: 'text', messageId: r.data?.message_id, role: role ?? owner.get(chatId) ?? 'product', text });
       return r.data?.message_id;
     },
-    async sendCard(chatId, card, role) {
-      const r = await call(() => pick(chatId, role).im.v1.message.create({ params: { receive_id_type: 'chat_id' }, data: { receive_id: chatId, msg_type: 'interactive', content: JSON.stringify(card) } }));
+    async sendCard(chatId, card, role, { uuid } = {}) {
+      const r = await call(() => pick(chatId, role).im.v1.message.create({ params: { receive_id_type: 'chat_id' }, data: { receive_id: chatId, msg_type: 'interactive', content: JSON.stringify(card), ...(uuid ? { uuid } : {}) } }));
       cardChats.set(r.data?.message_id, chatId);
       await recorder?.add(chatId, { kind: 'card', messageId: r.data?.message_id, role: role ?? owner.get(chatId) ?? 'product', card: cardView(card) });
       return r.data?.message_id;
@@ -150,7 +150,11 @@ export function createFeishu({ credentials, onMessage, onAction, onDiscussion, o
         ids.set(role, bot.bot?.open_id ?? bot.data?.bot?.open_id);
         const dispatcher = new sdk.EventDispatcher({ logger: sdkLogger }).register({
           'im.message.receive_v1': async data => {
-            try { await receive(data, role); } catch (e) { logger.error(err(e).message); }
+            try { await receive(data, role); }
+            catch (e) {
+              logger.error(err(e).message);
+              if (data.message?.chat_type === 'group') throw e;
+            }
           },
           'card.action.trigger': async data => {
             const chatId = data.context?.open_chat_id ?? data.open_chat_id;

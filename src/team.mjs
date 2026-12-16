@@ -27,7 +27,8 @@ export function createTeam({ root = process.cwd(), env = process.env, credential
     onDiscussion: async event => {
       if (!(await packages.get(event.chatId))) return;
       await packages.ingestDiscussion(event);
-      await packages.syncContext(event.chatId);
+      // The discussion file is a rebuildable projection, not the inbound receipt.
+      await packages.syncContext(event.chatId).catch(() => console.error('讨论文件稍后重新同步'));
     },
     onUnaddressed: async event => (await packages.get(event.chatId)) ? packages.groupMessage(event) : undefined,
     onMessage: async event => {
