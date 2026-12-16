@@ -1,3 +1,4 @@
+import { readCoverage } from '../review-receipt.mjs';
 import { Agent } from '@earendil-works/pi-agent-core';
 import { randomUUID } from 'node:crypto';
 import { readFile, readdir, realpath, stat } from 'node:fs/promises';
@@ -48,9 +49,10 @@ export function parsePiChat(text) {
   return data;
 }
 
-export async function piChatTools({ root, projectDir, definition, maxCalls = 12, onRead }) {
+export async function piChatTools({ root, projectDir, definition, maxCalls = 12, onRead, requireFullRead = false }) {
   const base = await realpath(projectDir);
   const store = await projectKnowledge(root, projectDir);
+  const covered = requireFullRead && readCoverage();
   let calls = 0;
   const checked = async relative => {
     if (typeof relative !== 'string' || !relative || path.isAbsolute(relative) || relative.split(/[\\/]/).includes('..')) throw Error('项目路径无效');
@@ -71,8 +73,10 @@ export async function piChatTools({ root, projectDir, definition, maxCalls = 12,
         if (!(await stat(target)).isFile()) throw Error('只能读取文件');
         const content = await readFile(target, 'utf8');
         if (content.length > 2_000_000) throw Error('文件过大');
-        onRead?.(file);
-        return { file, offset, text: content.slice(offset, offset + 8000), totalChars: content.length, more: offset + 8000 < content.length };
+        if (!Number.isSafeInteger(offset) || offset < 0 || offset > content.length) throw Error('读取位置无效');
+        const text = content.slice(offset, offset + 8000);
+        if (!covered || covered(file, offset, text.length, content.length)) onRead?.(file);
+        return { file, offset, text, totalChars: content.length, more: offset + text.length < content.length };
       }),
     },
     {

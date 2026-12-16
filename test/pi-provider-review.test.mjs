@@ -92,3 +92,45 @@ test('read-only review does not wait for three occupied SDK slots', async () => 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('成品检查通过真实 Pi 读取工具和回执解析，分页漏读不能放行', async t => {
+  const { inspectDelivery } = await import('../src/packages/delivery-quality.mjs');
+  const { loadPackage } = await import('../src/packages/store.mjs');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'pi-delivery-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const pack = await loadPackage('examples/team-package');
+  const task = pack.workflow.nodes.find(node => node.id === 'review');
+  const p = { id: 'demo', demand: '写简报' };
+  const file = 'review/brief.md';
+  await mkdir(path.join(root, 'workspace/demo/review'), { recursive: true });
+  await writeFile(path.join(root, 'workspace/demo', file), '# 简报\n' + '摘要'.repeat(8100));
+  const result = {
+    passed: true, summary: '简报符合要求', blockers: [],
+    artifacts: [{ id: task.outputs[0], reason: '正文完整' }],
+  };
+  const env = { MODEL_PI_BASE_URL: 'https://example.com/v1', MODEL_PI_API_KEY: 'test', MODEL_NAME: 'quick' };
+  const check = (offsets, receipt = result, onProgress) => inspectDelivery({
+    root, pack, task, p,
+    agent: args => runPiReview({
+      ...args, env, onProgress: onProgress || args.onProgress,
+      makeAgent: ({ tools }) => ({
+        async prompt(prompt) {
+          assert.match(prompt, /"artifacts"/);
+          const read = tools.find(t => t.name === 'read_project');
+          for (const offset of offsets) await read.execute('call', { file, offset });
+        },
+        state: { messages: [{ role: 'assistant', stopReason: 'stop', content: [
+          { type: 'text', text: JSON.stringify(receipt) },
+        ] }] },
+      }),
+    }),
+  });
+  await assert.rejects(check([0, 0, 16000]), /未实际读取/);
+  assert.equal((await check([16000, 0, 8000])).passed, true);
+  const leaked = [];
+  await assert.rejects(check([0, 8000, 16000], { ...result, evidence: [] }, e => leaked.push(e)), /依据无效/);
+  assert.deepEqual(leaked, []);
+  await assert.rejects(check([0], { ...result, artifacts: [...result.artifacts, ...result.artifacts] }), /依据无效/);
+  await assert.rejects(check([0], { ...result, artifacts: [{ id: 'wrong', reason: '错件' }] }), /完整依据/);
+  assert.throws(() => parsePiReview(JSON.stringify(result)), /依据无效/);
+});
