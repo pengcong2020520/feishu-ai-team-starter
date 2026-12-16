@@ -32,6 +32,16 @@ export function createProjectState(root) {
       UNIQUE(project_id, event_key)
     )`);
     db.exec('CREATE INDEX IF NOT EXISTS project_events_project_seq ON project_events(project_id, seq)');
+    // Completed rows keep only their deduplication key. Pending payloads never
+    // enter project snapshots, model context or the workbench API.
+    db.exec(`CREATE TABLE IF NOT EXISTS group_inbox (
+      seq INTEGER PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      intake_id TEXT NOT NULL,
+      payload TEXT,
+      UNIQUE(project_id, intake_id)
+    )`);
+    db.exec('CREATE INDEX IF NOT EXISTS group_pending ON group_inbox(project_id, seq) WHERE payload IS NOT NULL');
     return db;
   };
   return {
@@ -66,6 +76,26 @@ export function createProjectState(root) {
         for (const event of events) insertEvent(connection, item.id, event);
         connection.exec('COMMIT');
       } catch (error) { connection.exec('ROLLBACK'); throw error; }
+    },
+    enqueueGroup(projectId, intakeId, payload) {
+      return open().prepare(`INSERT INTO group_inbox(project_id,intake_id,payload) VALUES (?,?,?)
+        ON CONFLICT(project_id,intake_id) DO NOTHING`)
+        .run(projectId, intakeId, JSON.stringify(payload)).changes === 1;
+    },
+    pendingGroups() {
+      return open().prepare('SELECT DISTINCT project_id FROM group_inbox WHERE payload IS NOT NULL')
+        .all().map(row => row.project_id);
+    },
+    nextGroup(projectId, after = 0) {
+      const row = open().prepare(`SELECT seq, payload FROM group_inbox
+        WHERE project_id=? AND payload IS NOT NULL AND seq>? ORDER BY seq LIMIT 1`).get(projectId, after);
+      return row && { seq: row.seq, item: JSON.parse(row.payload) };
+    },
+    updateGroup(projectId, seq, item) {
+      const result = open().prepare(`UPDATE group_inbox SET payload=?
+        WHERE project_id=? AND seq=? AND payload IS NOT NULL`)
+        .run(item == null ? null : JSON.stringify(item), projectId, seq);
+      if (result.changes !== 1) throw Error('群消息状态已变化');
     },
     appendEvent(projectId, event) { return insertEvent(open(), projectId, event); },
     events(projectId, { after = 0, limit = 100 } = {}) {

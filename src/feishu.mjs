@@ -63,8 +63,8 @@ export function createFeishu({ credentials, onMessage, onAction, onDiscussion, o
       if (record) await recorder?.add(chatId, { kind: 'text', messageId: r.data?.message_id, role: role ?? owner.get(chatId) ?? 'product', text });
       return r.data?.message_id;
     },
-    async sendCard(chatId, card, role) {
-      const r = await call(() => pick(chatId, role).im.v1.message.create({ params: { receive_id_type: 'chat_id' }, data: { receive_id: chatId, msg_type: 'interactive', content: JSON.stringify(card) } }));
+    async sendCard(chatId, card, role, { uuid } = {}) {
+      const r = await call(() => pick(chatId, role).im.v1.message.create({ params: { receive_id_type: 'chat_id' }, data: { receive_id: chatId, msg_type: 'interactive', content: JSON.stringify(card), ...(uuid ? { uuid } : {}) } }));
       cardChats.set(r.data?.message_id, chatId);
       await recorder?.add(chatId, { kind: 'card', messageId: r.data?.message_id, role: role ?? owner.get(chatId) ?? 'product', card: cardView(card) });
       return r.data?.message_id;

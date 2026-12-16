@@ -1,3 +1,4 @@
+import { createGroupInbox, groupIntake, retryDelivery } from "./group-inbox.mjs";
 import { gateReceipt } from "../review-receipt.mjs";
 import { createArchives, finalArtifactIds } from "./archive.mjs";
 import { inspectDelivery } from "./delivery-quality.mjs";
@@ -149,7 +150,6 @@ export function createPackageEngine({
       console.error(`工作台进度通知失败：${error.message}`);
     }
   };
-  const intakes = new Map();
   const interrupted = new Set();
   const jobs = new Map(),
     controls = new Map(),
@@ -177,12 +177,26 @@ export function createPackageEngine({
       )
         interrupted.add(p.id);
     }
-    for (const p of state.projects)
-      for (const [id, item] of Object.entries(p.groupMessages || {}))
-        if (["queued", "routed", "failed"].includes(item.status)) {
-          delete p.groupMessages[id];
-          changed.add(p.id);
-        }
+    // Pre-inbox versions stored a receipt only. Recover original user text
+    // from the same chat where available. Never infer identity from a preview.
+    for (const p of state.projects) {
+      const legacy = Object.entries(p.groupMessages || {});
+      if (!legacy.length) continue;
+      const pending = legacy.filter(([, row]) => ["queued", "routed"].includes(row.status));
+      const rows = pending.length ? await recorder?.list(p.chatId) : [];
+      for (const [key, row] of pending) {
+        const [messageId, target] = key.split(":");
+        const original = rows?.find(r => r.kind === "user" && r.messageId === messageId && r.identity);
+        if (!original) continue;
+        const explicit = target === "coordinator" ? null : target;
+        const item = groupIntake({ ...original, chatId: p.chatId, chatType: "group" }, explicit);
+        if (row.role && p.roles.some(r => r.id === row.role))
+          item.decision = { role: row.role, kind: row.kind, reason: row.reason };
+        stateStore.enqueueGroup(p.id, key, item);
+      }
+      for (const [key, row] of legacy) if (row.status !== "done") delete p.groupMessages[key];
+      if (pending.length || legacy.some(([, row]) => row.status !== "done")) changed.add(p.id);
+    }
     for (const id of changed)
       stateStore.put(state.projects.find((p) => p.id === id));
     for (const p of state.projects) persisted.set(p.id, copy(p));
@@ -744,7 +758,7 @@ export function createPackageEngine({
     if (notice && !p.chatId.startsWith("web:"))
       await feishu.sendText(p.chatId, notice, botFor(p, role));
   }
-  async function offerContext(p, pack, event, decision) {
+  async function offerContext(p, pack, event, decision, job) {
     if (nodeFor(pack, p).type === "done") return false;
     const role = pack.workflow.coordinator,
       name = p.roles.find((r) => r.id === decision.role).name;
@@ -778,7 +792,8 @@ export function createPackageEngine({
         { label: "先只记录", value: v("dismiss") },
       ],
     });
-    offer.replyId = await send(p, card, role);
+    job.save({ delivery: { role, card, offerId: offer.cardId } });
+    offer.replyId = await deliverGroupCard(p, job);
     await save(p.id);
     return true;
   }
@@ -1328,6 +1343,164 @@ export function createPackageEngine({
     event.authority = authorization?.authority || "member";
     return authorization;
   }
+  async function routeGroup(p, pack, event, explicit, person) {
+    const coordinator = pack.workflow.coordinator;
+    const rows = (await recorder?.list(p.chatId, { limit: 160 })) || [];
+    const reference = replyReference(
+      rows,
+      event,
+      p.roles,
+      p.botBindings,
+    );
+    const focus = p.conversationFocus?.[person.id];
+    const preferred =
+      explicit ||
+      reference?.role ||
+      (focus && Date.now() - focus.at < 600000 ? focus.role : null);
+    const discussion = rows.filter(r => r.kind === 'user' || r.kind === 'text').slice(-6);
+    const recent = `项目关键事件：\n${eventContext(p, stateStore.recentEvents(p.id), {
+      question: event.text,
+      recentIds: [...discussion.map(row => row.messageId), event.messageId],
+    })}\n最近讨论：\n${recentDiscussion(discussion, { routing: true, maxChars: 320 })}`;
+    const assessedStamp = contextStamp(p);
+    const definition = await roleDefinition(pack, coordinator, root);
+    definition.write = [];
+    definition.tools = ["Read", "Glob"];
+    const routeId = randomUUID(),
+      routeActivity = {
+        projectId: p.id,
+        role: coordinator,
+        kind: "route",
+        name: "协调项目讨论",
+        text: "正在理解消息并分派同事",
+        status: "running",
+        startedAt: new Date().toISOString(),
+      };
+    liveActivities.set(routeId, routeActivity);
+    let result;
+    try {
+      result = await agent({
+        role: coordinator,
+        projectDir: dir(p),
+        runtimeRoot: root,
+        definition,
+        mode: "route",
+        isolateSession: true,
+        outputSchema: routingSchema,
+        timeoutMs: 60000,
+        onQueued: (waiting) => {
+          routeActivity.status = waiting ? "queued" : "running";
+        },
+        prompt: routingPrompt({
+          project: p,
+          coordinator,
+          roles: p.roles,
+          preferred,
+          reference,
+          recent,
+          event,
+        }),
+      });
+    } catch {
+      result = { ok: false };
+    } finally {
+      liveActivities.delete(routeId);
+    }
+    let decision = validRouting(
+      result,
+      p.roles,
+      coordinator,
+      explicit && explicit !== coordinator ? explicit : null,
+    );
+    if (assessedStamp !== contextStamp(p))
+      decision = {
+        role: coordinator,
+        kind: "clarify",
+        reason: "工作进度已变化，请按当前阶段核对这条消息的意思。",
+      };
+    return { decision, reference: reference?.text };
+  }
+
+  const inbox = createGroupInbox(stateStore, processGroup);
+  async function processGroup(projectId, job) {
+    const { item, resumed, save: checkpoint } = job;
+    const { event, explicit } = item;
+    let p = find(projectId);
+    if (!p || p.chatId !== event.chatId || find(event.chatId)?.id !== projectId) return;
+    const person = await projects?.directory?.find(event.identity);
+    if (!person?.active) return;
+    await allowed(p, event, "discuss");
+    const pack = await packFor(p);
+    const coordinator = pack.workflow.coordinator;
+    const notice = async text => {
+      if (p.chatId.startsWith("web:"))
+        return record(p, { kind: "text", actor: "协调者", text });
+      return feishu.sendText(p.chatId, text, botFor(p, coordinator));
+    };
+    if (item.delivery) {
+      const { offerId } = item.delivery;
+      if (offerId && (p.contextProposal?.cardId !== offerId ||
+          p.contextProposal.stamp !== contextStamp(p))) return;
+      const messageId = await deliverGroupCard(p, job);
+      if (offerId && p.contextProposal?.cardId === offerId) {
+        p.contextProposal.replyId = messageId;
+        await save(p.id);
+      }
+      return;
+    }
+    // A restart may race with approval, sync or project creation. Do not replay actions.
+    const command = ["停下", "停止", "重试", "同步文档"].includes(event.text.trim());
+    if (item.action || (resumed && command)) {
+      return notice("服务中断过，请核对当前进度。如仍需执行上次操作，请重新发送指令。");
+    }
+    await conversations.get(projectId)?.catch(() => {});
+    if (command) {
+      checkpoint({ action: true });
+      return api.message({ ...event, role: explicit || coordinator }, job);
+    }
+    if (!item.decision) {
+      const result = await routeGroup(p, pack, event, explicit, person);
+      checkpoint(result);
+      const handoff = {
+        messageId: event.messageId, actor: event.actor, ...item.decision,
+        replyToMessageId: event.replyToMessageId || null, at: new Date().toISOString(),
+      };
+      await record(p, {
+        kind: "routing", ...handoff,
+        text: `协调者将消息交给 ${p.roles.find(r => r.id === handoff.role).name}：${handoff.reason}`,
+      });
+    }
+    p = find(projectId);
+    const decision = item.decision;
+    if (decision.kind === "ignore" && !explicit) return;
+    if (!resumed && ["supplement", "change"].includes(decision.kind) &&
+        (await offerContext(p, pack, event, decision, job))) return;
+    await api.message({
+      ...event, role: decision.role, implicit: !explicit,
+      routeContext: `协调者分派原因：${decision.reason}。原始发言人：${event.actor}。引用原消息：${item.reference || "无"}。只有正文含提取结果且标为已读的附件才能引用。`,
+      routingDecision: decision,
+    }, job);
+  }
+
+  async function deliverGroupCard(p, job) {
+    const { delivery, remoteReplyId, uuid } = job.item;
+    const { role, card } = delivery;
+    if (p.chatId.startsWith("web:")) {
+      await record(p, {
+        kind: remoteReplyId ? "card_update" : "card", messageId: remoteReplyId || uuid,
+        role, card: cardView(card),
+      });
+      return remoteReplyId || uuid;
+    }
+    const bot = botFor(p, role);
+    if (!bot) throw Error("回复角色尚未绑定机器人");
+    if (remoteReplyId) {
+      await retryDelivery(() => feishu.patchCard(remoteReplyId, card, bot, p.chatId));
+      return remoteReplyId;
+    }
+    return retryDelivery(() => feishu.sendCard(p.chatId, card, bot, { uuid }));
+  }
+
   const api = {
     async create({
       package: lock,
@@ -1943,7 +2116,7 @@ export function createPackageEngine({
       }
       return response;
     },
-    async message(event) {
+    async message(event, job) {
       await ready;
       const p = find(event.chatId);
       if (!p || (event.senderType && event.senderType !== "user"))
@@ -1973,10 +2146,12 @@ export function createPackageEngine({
           await save(p.id);
         }
       }
+      const replay = job?.resumed;
+      const sameStage = !job || job.item.stageStamp === contextStamp(p);
       if (event.text.trim() === "重试") {
         if (p.error) return api.action({ ...event, value: value(p, "retry") });
         if (p.lastChatFailure?.role === role && p.lastChatFailure.text)
-          return api.message({ ...event, text: p.lastChatFailure.text });
+          return api.message({ ...event, text: p.lastChatFailure.text }, job);
         await allowed(p, event, "discuss");
         const text = p.busy
           ? "任务还在进行，不需要重试。你可以补充意见，或点“停下”。"
@@ -1988,23 +2163,27 @@ export function createPackageEngine({
       }
       if (["停下", "停止"].includes(event.text.trim()))
         return api.action({ ...event, value: value(p, "stop") });
-      if (p.waitingFeedback && role === n.role)
+      if (!replay && sameStage && p.waitingFeedback && role === n.role) {
+        job?.save({ action: true });
         return api.action({
           ...event,
           feedback: event.text,
           value: value(p, "reject"),
         });
+      }
       await allowed(p, event, "discuss");
-      const canStart =
+      const canStart = !replay && sameStage &&
         n.type === "done" &&
         role === pack.workflow.coordinator &&
         !!api.newProject;
-      if (canStart && newProjectRequest(event.text))
+      if (canStart && newProjectRequest(event.text)) {
+        job?.save({ action: true });
         return api.newProject({
           ...event,
           role: botFor(p, role),
           sourceProjectId: p.id,
         });
+      }
       if (event.text.trim() === "同步文档") {
         await api.syncDocuments(event);
         return { ok: true };
@@ -2012,11 +2191,11 @@ export function createPackageEngine({
       // 同群问答依序；只读会话与正式派活隔离。
       const roleSpec = p.roles.find((r) => r.id === role),
         roleName = roleSpec.name;
-      const replyId = randomUUID();
-      let remoteReplyId,
+      const replyId = job?.item.uuid || randomUUID();
+      let remoteReplyId = job?.item.remoteReplyId,
         replyWrites = Promise.resolve();
       const reply = (label, text) => {
-        const job = replyWrites.then(async () => {
+        const writing = replyWrites.then(async () => {
           const links =
             label === "回复"
               ? (await documents.view(p)).items
@@ -2042,6 +2221,11 @@ export function createPackageEngine({
             color: roleSpec.color || "blue",
             links,
           });
+          if (job && ["回复", "这次回复未完成"].includes(label)) {
+            job.save({ delivery: { role, card } });
+            await deliverGroupCard(p, job);
+            return;
+          }
           if (!p.chatId.startsWith("web:")) {
             if (remoteReplyId)
               await feishu.patchCard(
@@ -2051,11 +2235,9 @@ export function createPackageEngine({
                 p.chatId,
               );
             else
-              remoteReplyId = await feishu.sendCard(
-                p.chatId,
-                card,
-                botFor(p, role),
-              );
+              remoteReplyId = await retryDelivery(() =>
+                feishu.sendCard(p.chatId, card, botFor(p, role), { uuid: replyId }));
+            if (!remoteReplyId) throw Error("飞书未返回回复卡标识");
           } else
             await record(p, {
               kind: remoteReplyId ? "card_update" : "card",
@@ -2064,11 +2246,12 @@ export function createPackageEngine({
               card: cardView(card),
             });
           remoteReplyId ||= replyId;
+          if (job && !job.item.remoteReplyId) job.save({ remoteReplyId });
         });
-        replyWrites = job.catch(() => {});
-        return job;
+        replyWrites = writing.catch(() => {});
+        return writing;
       };
-      await reply(
+      if (!remoteReplyId) await reply(
         "已收到",
         conversations.has(p.id)
           ? "你的消息已收到，前一条回复结束后接着回答。"
@@ -2102,7 +2285,7 @@ export function createPackageEngine({
           })}\n最近讨论：\n${recentDiscussion(discussion)}\n上下文核对：用户问到更早的发言且上面摘录不足时，按需读取 context/discussion.md；不能因为摘录里没有就断言没人提过。`;
           const current = nodeFor(pack, p),
             currentTask = taskLabel(pack, p),
-            mayStart =
+            mayStart = !replay && sameStage &&
               current.type === "done" &&
               role === pack.workflow.coordinator &&
               !!api.newProject;
@@ -2224,6 +2407,7 @@ export function createPackageEngine({
           if (conversations.get(p.id) === task) conversations.delete(p.id);
         })
         .catch(() => {});
+      if (job) await task;
       return { ok: true };
     },
     async groupMessage(event) {
@@ -2263,171 +2447,21 @@ export function createPackageEngine({
           isAcknowledgement(event.text)
         )
           return { ignored: true };
-        (p.groupMessages ||= {})[intakeId] = {
-          status: "queued",
-          at: new Date().toISOString(),
-        };
-        // 保留最近一千条分派回执；消息正文完整保存在 recorder 中。
-        const keys = Object.keys(p.groupMessages);
-        for (const key of keys.slice(0, Math.max(0, keys.length - 1000)))
-          if (p.groupMessages[key].status !== "queued")
-            delete p.groupMessages[key];
-        await save(p.id);
-        const intakePack = await packFor(p);
-        if (!intakes.has(p.id) && !p.chatId.startsWith("web:"))
-          await feishu.sendText(
-            p.chatId,
-            "已收到，协调同事会结合本项目的上下文处理。",
-            botFor(p, intakePack.workflow.coordinator),
-          );
-        const task = (intakes.get(p.id) || Promise.resolve())
-          .catch(() => {})
-          .then(async () => {
-            await conversations.get(p.id)?.catch(() => {});
-            const pack = await packFor(p),
-              coordinator = pack.workflow.coordinator;
-            if (
-              ["停下", "停止", "重试", "同步文档"].includes(event.text.trim())
-            ) {
-              await api.message({ ...event, role: explicit || coordinator });
-              return;
-            }
-            const rows = (await recorder?.list(p.chatId, { limit: 160 })) || [];
-            const reference = replyReference(
-              rows,
-              event,
-              p.roles,
-              p.botBindings,
-            );
-            const focus = p.conversationFocus?.[person.id];
-            const preferred =
-              explicit ||
-              reference?.role ||
-              (focus && Date.now() - focus.at < 600000 ? focus.role : null);
-            const discussion = rows.filter(r => r.kind === 'user' || r.kind === 'text').slice(-6);
-            const recent = `项目关键事件：\n${eventContext(p, stateStore.recentEvents(p.id), {
-              question: event.text,
-              recentIds: [...discussion.map(row => row.messageId), event.messageId],
-            })}\n最近讨论：\n${recentDiscussion(discussion, { routing: true, maxChars: 320 })}`;
-            const assessedStamp = contextStamp(p);
-            const definition = await roleDefinition(pack, coordinator, root);
-            definition.write = [];
-            definition.tools = ["Read", "Glob"];
-            const routeId = randomUUID(),
-              routeActivity = {
-                projectId: p.id,
-                role: coordinator,
-                kind: "route",
-                name: "协调项目讨论",
-                text: "正在理解消息并分派同事",
-                status: "running",
-                startedAt: new Date().toISOString(),
-              };
-            liveActivities.set(routeId, routeActivity);
-            let result;
-            try {
-              result = await agent({
-                role: coordinator,
-                projectDir: dir(p),
-                runtimeRoot: root,
-                definition,
-                mode: "route",
-                isolateSession: true,
-                outputSchema: routingSchema,
-                timeoutMs: 60000,
-                onQueued: (waiting) => {
-                  routeActivity.status = waiting ? "queued" : "running";
-                },
-                prompt: routingPrompt({
-                  project: p,
-                  coordinator,
-                  roles: p.roles,
-                  preferred,
-                  reference,
-                  recent,
-                  event,
-                }),
-              });
-            } catch {
-              result = { ok: false };
-            } finally {
-              liveActivities.delete(routeId);
-            }
-            let decision = validRouting(
-              result,
-              p.roles,
-              coordinator,
-              explicit && explicit !== coordinator ? explicit : null,
-            );
-            if (assessedStamp !== contextStamp(p))
-              decision = {
-                role: coordinator,
-                kind: "clarify",
-                reason: "工作进度已变化，请按当前阶段核对这条消息的意思。",
-              };
-            const handoff = {
-              messageId: event.messageId,
-              actor: event.actor,
-              role: decision.role,
-              kind: decision.kind,
-              reason: decision.reason,
-              replyToMessageId: event.replyToMessageId || null,
-              at: new Date().toISOString(),
-            };
-            p.groupMessages[intakeId] = { ...handoff, status: "routed" };
-            await save(p.id);
-            await record(p, {
-              kind: "routing",
-              ...handoff,
-              text: `协调者将消息交给 ${p.roles.find((r) => r.id === decision.role).name}：${decision.reason}`,
-            });
-            if (decision.kind === "ignore" && !explicit) return;
-            if (
-              ["supplement", "change"].includes(decision.kind) &&
-              (await offerContext(p, pack, event, decision))
-            )
-              return;
-            await api.message({
-              ...event,
-              role: decision.role,
-              implicit: !explicit,
-              routeContext: `协调者分派原因：${decision.reason}。原始发言人：${event.actor}。引用原消息：${reference?.text || "无"}。附件只有元数据，不能声称已读。`,
-              routingDecision: decision,
-            });
-            await conversations.get(p.id)?.catch(() => {});
-          })
-          .catch(async (error) => {
-            p.groupMessages[intakeId] = {
-              status: "failed",
-              at: new Date().toISOString(),
-            };
-            await save(p.id);
-            await record(p, {
-              kind: "text",
-              actor: "协调者",
-              text: "这条消息的分派未完成，请重新发送或明确 @ 同事。",
-            });
-            if (!p.chatId.startsWith("web:"))
-              await feishu.sendText(
-                p.chatId,
-                "这条消息的分派未完成，请重新发送或明确 @ 同事。",
-                botFor(p, intakePack.workflow.coordinator),
-              );
-          })
-          .finally(async () => {
-            if (p.groupMessages[intakeId]?.status !== "failed") {
-              p.groupMessages[intakeId] = {
-                ...p.groupMessages[intakeId],
-                status: "done",
-              };
-              await save(p.id);
-            }
-            if (intakes.get(p.id) === task) intakes.delete(p.id);
-          });
-        intakes.set(p.id, task);
-        void task.catch(() => {});
+        const notify = !inbox.running.has(p.id) && !p.chatId.startsWith("web:");
+        const item = groupIntake(event, explicit, contextStamp(p));
+        if (!inbox.add(p.id, intakeId, item)) return { ignored: true, duplicate: true };
+        if (notify) {
+          const pack = await packFor(p);
+          // A failed receipt must not block a durable intake.
+          await feishu.sendText(p.chatId, "已收到，协调同事会结合本项目的上下文处理。",
+            botFor(p, pack.workflow.coordinator)).catch(() => {});
+        }
         return { ok: true, queued: true };
       });
+    },
+    async resumeGroupMessages() {
+      await ready;
+      inbox.resume();
     },
     async followup(event) {
       await ready;
@@ -2737,8 +2771,8 @@ export function createPackageEngine({
       await ready;
       const p = find(id);
       if (!p) return null;
-      while (jobs.has(p.id) || conversations.has(p.id) || intakes.has(p.id))
-        await (jobs.get(p.id) || conversations.get(p.id) || intakes.get(p.id));
+      while (jobs.has(p.id) || conversations.has(p.id) || inbox.running.has(p.id))
+        await (jobs.get(p.id) || inbox.running.get(p.id) || conversations.get(p.id));
       return copy(p);
     },
   };

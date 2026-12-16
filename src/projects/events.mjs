@@ -43,18 +43,22 @@ export function createMessageReceiver({ ids, onMessage, onDiscussion, onUnaddres
     const orderedRoles = typeof order === 'function' ? await order(m.chat_id) : order;
     const targets = m.chat_type === 'p2p' ? [receivingRole] : orderedRoles.filter(role => m.mentions?.some(x => (x.id?.open_id || x.id) === ids.get(role)));
     if (!recorded.has(m.message_id)) {
-      recorded.add(m.message_id);
       await recorder?.add(m.chat_id, { kind: 'user', role: targets[0] || null, targetRoles: targets, text, actor, identity, authority: person?.authority || 'member', messageId: m.message_id, source: '飞书', ...replyContext, sentAt: m.create_time });
       await onDiscussion?.({ chatId: m.chat_id, messageId: m.message_id, actor,
         authority: person?.authority || 'member', source: 'feishu', text });
-      // 只交给会话接续规则一次；有任何真实 @ 时，留给相应应用处理，不能误接到旧角色。
-      if (m.chat_type === 'group' && !m.mentions?.length && text) await onUnaddressed?.({ chatId: m.chat_id, chatType: m.chat_type, text, senderType: 'user', identity, actor, source: 'feishu', messageId: m.message_id, ...replyContext });
+      recorded.add(m.message_id);
+    }
+    // A dispatch is complete only after the project has accepted the message.
+    const implicit = m.message_id + ':@implicit';
+    if (m.chat_type === 'group' && !m.mentions?.length && text && !dispatched.has(implicit)) {
+      await onUnaddressed?.({ chatId: m.chat_id, chatType: m.chat_type, text, senderType: 'user', identity, actor, source: 'feishu', messageId: m.message_id, ...replyContext });
+      dispatched.add(implicit);
     }
     for (const role of targets) {
       const key = `${m.message_id}:${role}`;
       if (dispatched.has(key)) continue;
-      dispatched.add(key);
       await onMessage({ chatId: m.chat_id, chatType: m.chat_type, role, text: text || '请说明本项目的现状和下一步。', senderType: 'user', user: identity.openId, identity, actor, source: 'feishu', messageId: m.message_id, mentionCount: m.mentions?.length || 0, ...replyContext });
+      dispatched.add(key);
     }
     if (recorded.size > 10000) { for (const key of [...recorded].slice(0, 5000)) recorded.delete(key); }
     if (dispatched.size > 30000) { for (const key of [...dispatched].slice(0, 15000)) dispatched.delete(key); }
