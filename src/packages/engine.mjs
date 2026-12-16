@@ -362,6 +362,13 @@ export function createPackageEngine({
       ? { ...task, outputs: [...new Set([...task.outputs, ...done.outputs])] }
       : task;
   }
+  // 旧项目的待审记录可能只有节点声明，缺少本轮实交文件。
+  function reviewTasks(pack, p, tasks) {
+    return Promise.all(tasks.map(async task => ({
+      ...task,
+      outputs: await producedArtifactIds(pack, task, dir(p)),
+    })));
+  }
   async function reviewStamp(p, pack, tasks) {
     const files = {};
     for (const t of tasks)
@@ -381,11 +388,7 @@ export function createPackageEngine({
   }
   async function checkpoint(p, pack, key, tasks, label) {
     if (!p.reviewMode || p.reviewMode === "workflow") return true;
-    // 旧项目的待审记录可能只有节点声明，缺少本轮实交文件。
-    tasks = await Promise.all(tasks.map(async task => ({
-      ...task,
-      outputs: await producedArtifactIds(pack, task, dir(p)),
-    })));
+    tasks = await reviewTasks(pack, p, tasks);
     const stamp = await reviewStamp(p, pack, tasks);
     if (
       p.reviews?.findLast((r) => r.key === key && r.stamp === stamp)?.passed
@@ -494,7 +497,7 @@ export function createPackageEngine({
       requiredReads.push(path.join(dir(p), "context/plan.json"));
     if (!requiredReads.every((file) => readFiles.has(file)))
       throw Error("自动审核未实际读取全部受检交付，请重试审核");
-    if (stamp !== (await reviewStamp(p, pack, tasks)))
+    if (stamp !== (await reviewStamp(p, pack, await reviewTasks(pack, p, tasks))))
       throw Error("审核期间交付发生变化，请重新审核");
     const review = {
       ...copy(v),
@@ -1631,8 +1634,11 @@ export function createPackageEngine({
           if (action === "reject" && n.type === "gate" && !n.reject)
             throw Error("这个关口不支持打回，请重试审核或结束项目");
           const pending = p.pendingReview;
-          if (pending.stamp !== (await reviewStamp(p, pack, pending.tasks))) {
-            p.pendingReview.stamp = await reviewStamp(p, pack, pending.tasks);
+          const tasks = await reviewTasks(pack, p, pending.tasks);
+          const stamp = await reviewStamp(p, pack, tasks);
+          if (pending.stamp !== stamp) {
+            pending.tasks = tasks;
+            pending.stamp = stamp;
             p.cardId = randomUUID();
             await save(p.id);
             await issue(p, pack);
