@@ -85,7 +85,10 @@ workflow 具有 entry、coordinator、relations、nodes、maxSteps（默认 80�
 
 结构化审批关口的 `approvalArtifact` 指向 `manifest.artifacts` 中已声明的 JSON 产物，且须声明 `reject` 去向，不能同时使用 `questions=true`。JSON 可提供 `title`、`triggerEvidence`、`paramDiff`、`impactScope`、`stopLossRule`、`rollbackPlan`；平台从项目工作区安全读取，按这些字段生成飞书 2.0 审批卡。`riskLevel` 为 L0、L1、L2、L3，未填时卡片按 L1 展示；L3 必须同时设置 `release: true`，不能由自动审核推进。`expiresHours` 为 1～168，未填时 12 小时。审批人可批准、在 `paramDiff` 约束内改参，或选择原因驳回；过期卡结单后可从工作台重新生成。工作区中已生成的声明式 HTML 产物会显示独立预览链接，默认使用模型预览端口 4871，与工作台页面分源。
 
-拾光包的 L0–L3 业务边界见[团队增长手册](../../team-packages/short-video-growth/knowledge/growth-playbook.md)：L0 只读，L1 是内部确认，L2 处理单店内容调整与止损建议，超过 100 元的加预算或跨店放量进入 L3。`growth-diagnose` 从原始指标逐数核对，触发 L3 才生成审批 JSON；`approve-scale-l3` 使用 `release: true`、12 小时有效期和人工改参。审批结果写入项目 `context/approvals.json`，改参决定另写 `context/last-approval-decision.json`，并回流到根目录 `data/eval-feedback.jsonl`。这份回流是标准化审批记录，可供后续评测使用，不表示 `eval-trace` 已自动读取。
+拾光按[团队增长手册](../../team-packages/short-video-growth/knowledge/growth-playbook.md)划分权限。L0 只读，L1 用于内部确认，L2 处理单店内容调整与止损建议。加预算超过 100 元或跨店放量进入 L3，需在 12 小时内人工审批。
+
+- [归因 Skill](../../team-packages/short-video-growth/skills/growth-diagnose/SKILL.md) 先核对原始指标，触发 L3 后再生成审批单。预算变更时，审批单的原值、提议值和差额须与诊断一致。旧诊断只提供增量时，校验差额。
+- 审批人改参后，原提案留在工作区，后续任务从 `context/last-approval-decision.json` 读取生效值。项目审批记录保存在 `context/approvals.json`，评测反馈写入 `data/eval-feedback.jsonl`。
 
 `growth-variants` 校验时只读取锁定团队包中 id 为 `compliance-rules` 且状态为 `confirmed` 的 Wiki 页「违禁词词典」小节列表词条（词条可用反引号包裹），并保留平台内置的拦截下限；`proposed`、`superseded` 及缺省状态的包页不提供硬拦截词，仍可供角色按需查阅状态。说明中的行内代码、代码块及其他章节的列表不算禁语。项目工作区的 `knowledge/compliance-rules.md` 保留自定义词表格式：无禁类标题时读取列表，有包含「禁」、`forbidden` 或「不合规」的标题时读取对应小节列表，也接受反引号词条。JSON 词表仍按 `forbidden`、`forbiddenTerms` 或 `terms` 读取。新增包禁语发布新版后按项目锁定版本生效。
 

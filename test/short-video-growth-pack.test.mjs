@@ -215,7 +215,7 @@ const press = (engine, project, action, formValue = {}) => engine.action({
 
 test('short-video-growth package validates and reproduces through programmatic and CLI export', async () => fixture(async root => {
   const pack = validateDistribution(await loadPackage(packageDir));
-  assert.equal(pack.manifest.version, '1.1.0');
+  assert.equal(pack.manifest.version, '1.1.1');
   assert.equal(pack.manifest.roles.length, 3);
   assert.equal(pack.manifest.skills.length, 5);
   assert.equal(pack.workflow.nodes.length, 10);
@@ -292,6 +292,41 @@ test('Pi 写入跟随本轮 JSON 分支，重试不能复用旧审批单', async
   await assert.rejects(definition.branchWrites.verify(), /不在工作流声明中/);
 }));
 
+test('放量审批核对诊断的原预算、提案和增量，保留跨店与旧增量写法', async () => fixture(async root => {
+  const pack = await loadPackage(packageDir);
+  const task = pack.workflow.nodes.find(n => n.id === 'growth-diagnose');
+  const dir = path.join(root, 'workspace/growth-budget');
+  await initializeWorkspace(pack, dir);
+  const { variants } = await get(dir, 'inputs/metrics-24h.json');
+  const diagnosis = { variantId: 'variant-a', action: 'scale-l3', riskLevel: 'L3', variants };
+  const proposal = { currentBudgetCny: 100, proposedBudgetCny: 1000 };
+  const diff = { field: 'dailyBudgetCny', before: { dailyBudgetCny: 100 }, after: { dailyBudgetCny: 1000 } };
+  const check = async (budget, paramDiff = diff) => {
+    await put(dir, 'experiment/diagnosis.json', { ...diagnosis, ...budget });
+    await put(dir, 'approvals/approval-card.json', {
+      riskLevel: 'L3', triggerEvidence: '留存和完播达标', impactScope: '单店演示',
+      stopLossRule: '无线索时暂停', rollbackPlan: '恢复原始预算', paramDiff,
+    });
+    return validateOutputs(pack, task, dir);
+  };
+  await assert.rejects(check({}), /没有超过 100 元/);
+  await assert.rejects(check({ ...proposal, proposedBudgetCny: 500 }), /proposedBudgetCny/);
+  await assert.rejects(check({ currentBudgetCny: 200, proposedBudgetCny: 1100 }), /currentBudgetCny/);
+  await assert.rejects(check({ ...proposal, budgetDeltaCny: 400 }), /预算增量/);
+  await assert.rejects(check({ budgetDeltaCny: 400 }), /预算增量/);
+  await assert.rejects(check(proposal, { ...diff, after: { dailyBudgetCny: '1000' } }), /有限数字/);
+  await assert.rejects(check(proposal, { ...diff, max: 500 }), /范围/);
+  await assert.rejects(check(proposal, { ...diff, min: -10 }), /下限不得为负数/);
+  await assert.rejects(check(proposal, { ...diff, min: 1000 }), /调低提议值/);
+  await assert.rejects(check({ multiStore: true }), /预算/);
+  const stores = { field: 'stores', before: { stores: 1 }, after: { stores: 3 } };
+  assert.equal(await check({ multiStore: true }, stores), 'next');
+  assert.equal(await check({ multiStore: true, budgetDeltaCny: 0 }, stores), 'next');
+  await assert.rejects(check(proposal, stores), /预算字段/);
+  assert.equal(await check({ budgetDeltaCny: 900 }), 'next'); // 旧诊断只记录增量。
+  assert.equal(await check(proposal), 'next');
+}));
+
 test('归因角色在真实装配后只写授权目录，并按任务加载诊断和复盘规则', async () => fixture(async root => {
   const lock = await installPackage(packageDir, root);
   const pack = await lockedPackage(root, lock);
@@ -309,6 +344,7 @@ test('归因角色在真实装配后只写授权目录，并按任务加载诊�
   const summary = JSON.parse((await loadSkill.execute('summary', { skill: 'growth-summary' })).content[0].text);
   assert.match(diagnose.content, /retention3s.*completionRate.*cpl.*spend.*leads/s);
   assert.match(diagnose.content, /L2.*scale-l3.*L3/s);
+  assert.match(diagnose.content, /currentBudgetCny.*proposedBudgetCny.*budgetDeltaCny.*dailyBudgetCny/s);
   assert.match(summary.content, /last-approval-decision\.json/);
   assert.match(summary.content, /原提案与最终生效数值/);
   assert.deepEqual(events.filter(item => item.tool === 'Skill').map(item => item.file), ['team:growth-diagnose', 'team:growth-summary']);
@@ -418,6 +454,9 @@ test('offline fake Feishu workflow preserves slots, blocks forbidden copy, previ
     assert.deepEqual(row.before, { dailyBudgetCny: 100 });
     assert.deepEqual(row.after, { dailyBudgetCny: 500 });
   }
+  assert.deepEqual(await get(workspace, 'experiment/diagnosis.json'), diagnosis);
+  assert.deepEqual(await get(workspace, 'approvals/approval-card.json'), approvalEvidence);
+  assert.deepEqual(await validateGrowthDiagnosis(workspace), { ok: true, errors: [] });
   assert.equal(decision.reason, '先用半额验证线索质量');
   assert.equal(feedback.length, 1);
   assert.equal(feedback[0].source, 'feishu-card');
