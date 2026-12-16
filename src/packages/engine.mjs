@@ -29,6 +29,7 @@ import {
 } from "./store.mjs";
 import {
   initializeWorkspace,
+  producedArtifactIds,
   roleDefinition,
   validateOutputs,
   readArtifact,
@@ -353,6 +354,14 @@ export function createPackageEngine({
   });
   const archives = createArchives({ root, agent, recorder });
   let documentTimer;
+  function completedTask(p, task) {
+    // 重试沿用成功记录。已交付的可选文件被删除后也不能从送审清单消失。
+    const done = p.history.findLast(h =>
+      h.node === p.stage && h.task === task.id && h.role === task.role);
+    return done?.outputs
+      ? { ...task, outputs: [...new Set([...task.outputs, ...done.outputs])] }
+      : task;
+  }
   async function reviewStamp(p, pack, tasks) {
     const files = {};
     for (const t of tasks)
@@ -372,6 +381,11 @@ export function createPackageEngine({
   }
   async function checkpoint(p, pack, key, tasks, label) {
     if (!p.reviewMode || p.reviewMode === "workflow") return true;
+    // 旧项目的待审记录可能只有节点声明，缺少本轮实交文件。
+    tasks = await Promise.all(tasks.map(async task => ({
+      ...task,
+      outputs: await producedArtifactIds(pack, task, dir(p)),
+    })));
     const stamp = await reviewStamp(p, pack, tasks);
     if (
       p.reviews?.findLast((r) => r.key === key && r.stamp === stamp)?.passed
@@ -899,19 +913,17 @@ export function createPackageEngine({
           throw Error(`本步必需技能未加载成功：${skill}`);
       if (result.sessionId && !task.freshSession && !outputSchema)
         p.sessions[task.role] = result.sessionId;
+      let produced = [];
       if (!outputSchema) {
         if (platformOutput) {
           await validateOutputs(pack, task, dir(p), round, { skipPlatform: true });
           await runPlatformHook({ project: p, node: task, pack, directory: dir(p), save: () => save(p.id) });
         }
-        await validateOutputs(pack, task, dir(p), round);
+        const outcome = await validateOutputs(pack, task, dir(p), round);
+        produced = await producedArtifactIds(pack, task, dir(p), outcome);
         for (const id of task.documentHints?.outputs || []) {
+          if (!produced.includes(id)) continue;
           const artifact = pack.manifest.artifacts.find(a => a.id === id);
-          const exists = await safeFile(dir(p), artifact.path).then(() => true, e => {
-            if (e.code === 'ENOENT') return false;
-            throw e;
-          });
-          if (!exists) continue;
           const owners = task.documentHints.skills.filter(skillId =>
             pack.manifest.skills.find(skill => skill.id === skillId).outputs.includes(artifact.path));
           if (!owners.some(skillId => used.has(`team:${skillId}`) || used.has(skillId)))
@@ -919,7 +931,7 @@ export function createPackageEngine({
         }
         if (
           task.validator === "files" &&
-          (task.outputs || []).some(
+          produced.some(
             (id) =>
               finalArtifactIds(pack).includes(id) &&
               pack.manifest.artifacts.find((a) => a.id === id)?.format ===
@@ -932,7 +944,7 @@ export function createPackageEngine({
             root,
             p,
             pack,
-            task,
+            task: { ...task, outputs: produced },
             agent,
             control,
             onQueued: (waiting) => {
@@ -974,7 +986,7 @@ export function createPackageEngine({
           }
         }
         await documentSync(p, pack, {
-          ids: documentArtifactIds,
+          ids: produced,
           status: "阶段交付",
         });
       }
@@ -991,7 +1003,7 @@ export function createPackageEngine({
         name: task.name,
         role: task.role,
         status: "done",
-        outputs: task.outputs || [],
+        outputs: produced,
         startedAt,
         at: new Date().toISOString(),
         skills: [...used],
@@ -1066,7 +1078,7 @@ export function createPackageEngine({
         (id) => !(p.plan.reviewed || []).includes(id),
       );
       if (!ids.length) return true;
-      const tasks = ids.map((id) => node.tasks.find((t) => t.id === id));
+      const tasks = ids.map(id => completedTask(p, node.tasks.find(t => t.id === id)));
       if (
         !(await checkpoint(
           p,
@@ -1230,8 +1242,8 @@ export function createPackageEngine({
         }
         const tasks =
           node.type === "plan"
-            ? p.plan.tasks.map((t) => node.tasks.find((x) => x.id === t.id))
-            : [node];
+            ? p.plan.tasks.map(t => completedTask(p, node.tasks.find(x => x.id === t.id)))
+            : [completedTask(p, node)];
         p.lastReviewTasks = copy(tasks);
         if (
           node.type !== "plan" &&

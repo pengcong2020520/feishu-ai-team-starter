@@ -39,6 +39,29 @@ export async function initializeWorkspace(pack, directory) {
     try { await writeFile(target, pack.files.get(item.source), { flag: 'wx', mode: 0o600 }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
   }
 }
+// 只从已声明的产物中选取本次交付，避免把目录里的旧稿、历史提问一并送审。
+export async function producedArtifactIds(pack, task, directory, outcome = 'next') {
+  const ids = new Set(task.outputs || []);
+  if (task.validator === 'web-clarify') {
+    // 老包没有 documentHints，按 validateQuestions / validatePrd 对应的实际路径解析。
+    const paths = outcome === 'questions'
+      ? ['docs/questions.json']
+      : ['docs/prd.md', 'docs/outline.json', 'docs/checklist.md'];
+    for (const file of paths) {
+      const artifact = pack.manifest.artifacts.find(a => a.path === file);
+      if (!artifact) throw Error(`网页澄清产物未在团队包中声明：${file}`);
+      ids.add(artifact.id);
+    }
+  }
+  for (const id of task.documentHints?.outputs || []) {
+    if (ids.has(id)) continue;
+    const artifact = pack.manifest.artifacts.find(a => a.id === id);
+    try { await safeFile(directory, artifact.path); ids.add(id); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  return [...ids];
+}
+
 export async function validateOutputs(pack, node, directory, round = 1, { skipPlatform = false } = {}) {
   // 只检查交付文件。测试和发布属于平台 Hook，不在可重试的校验器内执行。
   for (const id of node.outputs) {
