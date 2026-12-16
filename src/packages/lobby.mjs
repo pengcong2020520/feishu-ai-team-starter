@@ -18,10 +18,12 @@ export function createPackageLobby({ root, engine, projects, feishu, recorder })
   const file = path.join(root, 'data/package-proposals.json'); let state = { proposals: {}, cursors: {} }, writes = Promise.resolve(); const pending = new Set();
   const ready = readFile(file, 'utf8').then(s => { state = JSON.parse(s); }).catch(e => { if (e.code !== 'ENOENT') throw e; });
   const save = () => { const value = structuredClone(state); const task = writes.then(() => atomicJson(file, value)); writes = task.catch(() => {}); return task; };
+  const current = (chatId, cardId) =>
+    !!cardId && state.proposals[chatId]?.cardId === cardId && !pending.has(chatId);
   return {
     async isCurrent(chatId, cardId) {
       await ready;
-      return state.proposals[chatId]?.cardId === cardId && !pending.has(chatId);
+      return current(chatId, cardId);
     },
     async message(event, deliver) {
       if (event.senderType && event.senderType !== 'user') return true;
@@ -46,10 +48,15 @@ export function createPackageLobby({ root, engine, projects, feishu, recorder })
     },
     async action(event) {
       await ready; const proposal = state.proposals[event.chatId];
-      if (!proposal || proposal.cardId !== event.value?.cardId || pending.has(event.chatId)) throw Error('开工卡已过期或正在创建，请使用最新卡片');
+      const ensureCurrent = () => {
+        if (!current(event.chatId, event.value?.cardId)) throw Error('开工卡已过期或正在创建，请使用最新卡片');
+      };
+      ensureCurrent();
       const person = async (identity, source) => source === 'local' ? (await projects.directory.get()).people.find(p => p.id === identity?.localPersonId) : projects?.directory.find(identity);
       const [creator, actor] = await Promise.all([person(proposal.identity, proposal.source), person(event.identity, event.source)]);
       if (!creator || creator.id !== actor?.id || !actor.active) throw Error('请由提出需求的人确认开工');
+      // Another proposal or a concurrent click can win while resolving identities.
+      ensureCurrent();
       pending.add(event.chatId);
       try {
         const rows = await recorder?.list(event.chatId, { limit: Number.MAX_SAFE_INTEGER }) || [];

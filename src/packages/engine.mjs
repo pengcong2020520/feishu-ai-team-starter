@@ -1543,7 +1543,18 @@ export function createPackageEngine({
   }
 
   async function deliverGroupCard(p, job) {
-    const { delivery, remoteReplyId, uuid } = job.item;
+    const messageId = await sendGroupCard(p, job.item);
+    const { resolvesFailure, role } = job.item.delivery;
+    const current = find(p.id);
+    const failure = current?.lastChatFailure;
+    if (resolvesFailure && failure?.role === role && (failure.id || failure.at) === resolvesFailure) {
+      delete current.lastChatFailure;
+      await save(p.id);
+    }
+    return messageId;
+  }
+
+  async function sendGroupCard(p, { delivery, remoteReplyId, uuid }) {
     const { role, card } = delivery;
     if (p.chatId.startsWith("web:")) {
       await record(p, {
@@ -2299,7 +2310,10 @@ export function createPackageEngine({
             links,
           });
           if (job && ["回复", "这次回复未完成"].includes(label)) {
-            job.save({ delivery: { role, card }, proposalPending });
+            const failure = p.lastChatFailure;
+            const resolvesFailure = label === "回复" && failure?.role === role
+              ? failure.id || failure.at : undefined;
+            job.save({ delivery: { role, card, resolvesFailure }, proposalPending });
             await deliverGroupCard(p, job);
             return;
           }
@@ -2437,6 +2451,7 @@ export function createPackageEngine({
           }
           if (!result.ok) {
             p.lastChatFailure = {
+              id: replyId,
               role,
               text: event.text,
               at: new Date().toISOString(),
@@ -2459,7 +2474,7 @@ export function createPackageEngine({
             typeof proposal.detail === "string" && !!proposal.detail.trim() &&
             proposal.detail.length <= 4000;
           await reply("回复", text, start);
-          if (p.lastChatFailure?.role === role) {
+          if (!job && p.lastChatFailure?.role === role) {
             delete p.lastChatFailure;
             await save(p.id);
           }
