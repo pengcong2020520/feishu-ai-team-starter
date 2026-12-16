@@ -150,7 +150,11 @@ export function createFeishu({ credentials, onMessage, onAction, onDiscussion, o
         ids.set(role, bot.bot?.open_id ?? bot.data?.bot?.open_id);
         const dispatcher = new sdk.EventDispatcher({ logger: sdkLogger }).register({
           'im.message.receive_v1': async data => {
-            try { await receive(data, role); } catch (e) { logger.error(err(e).message); }
+            try { await receive(data, role); }
+            catch (e) {
+              logger.error(err(e).message);
+              if (data.message?.chat_type === 'group') throw e;
+            }
           },
           'card.action.trigger': async data => {
             const chatId = data.context?.open_chat_id ?? data.open_chat_id;

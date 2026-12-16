@@ -7,6 +7,7 @@ import { createPackageEngine } from '../src/packages/engine.mjs';
 import { createProjectState } from '../src/packages/project-state.mjs';
 import { groupIntake } from '../src/packages/group-inbox.mjs';
 import { installPackage } from '../src/packages/store.mjs';
+import { createFeishu } from '../src/feishu.mjs';
 import { createMessageReceiver } from '../src/projects/events.mjs';
 import { createRecorder } from '../src/workbench/recorder.mjs';
 
@@ -79,18 +80,23 @@ test('接续已分派和待分派消息，复用原卡、保留提取正文，�
 
 test('最终更新失败只重发已保存的卡片，重启无需重复路由、生成或发占位卡', async t => {
   const { p, engine, make, event, store, calls, cards, updates, feishu } = await fixture(t);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
   const patch = feishu.patchCard;
   let attempts = 0;
   feishu.sendText = async () => { throw Error('回执暂不可用'); };
   feishu.patchCard = async () => { attempts++; throw Error('更新暂不可用'); };
   await engine.groupMessage(event('patch'));
   await engine.waitForIdle(p.id);
-  assert.equal(attempts, 3);
+  assert.equal(attempts, 1);
   assert.ok(cards[0].uuid);
   const pending = store.nextGroup(p.id).item;
   assert.equal(pending.remoteReplyId, 'card-1');
   assert.match(JSON.stringify(pending.delivery.card), /已核实原始数据/);
   feishu.patchCard = patch;
+  // Simulate a new process after the backoff, without keeping the first process timer.
+  const due = pending.retryAt;
+  t.mock.timers.reset();
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: due + 1 });
   const restarted = make();
   await restarted.resumeGroupMessages();
   await restarted.waitForIdle(p.id);
@@ -125,6 +131,7 @@ test('重启按当前身份重新授权，不重放操作，不把旧讨论当�
 test('旧版收据从同群真人记录恢复，已办消息仍去重', async t => {
   const { p, make, event, store, calls, recorder } = await fixture(t);
   await recorder.add(p.chatId, { ...event('old', '旧消息内容'), kind: 'user' });
+  for (let i = 0; i < 305; i++) await recorder.add(p.chatId, { kind: 'text', text: '另一条消息' });
   store.put({ ...p, groupMessages: { 'old:coordinator': { status: 'queued' }, 'seen:coordinator': { status: 'done' } } });
   const engine = make();
   await engine.resumeGroupMessages();
@@ -151,4 +158,82 @@ test('入站分派失败后允许同一事件重投，明确点名与未点名�
     assert.equal(calls, 2);
     assert.equal(records, 1);
   }
+});
+
+test('同群旧卡退避期间新消息可继续回复，达到上限后停止自动补发', async t => {
+  const { p, engine, event, store, calls, updates, feishu } = await fixture(t);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const patch = feishu.patchCard;
+  let attempts = 0;
+  feishu.patchCard = async (id, ...args) => {
+    if (id !== 'card-1') return patch(id, ...args);
+    attempts++;
+    throw Error('旧卡不可用');
+  };
+  await engine.groupMessage(event('blocked'));
+  await engine.waitForIdle(p.id);
+  await engine.groupMessage(event('later'));
+  await engine.waitForIdle(p.id);
+  assert.equal(attempts, 1);
+  assert.equal(updates[0].id, 'card-2');
+  for (const delay of [2000, 30000]) {
+    t.mock.timers.tick(delay);
+    await engine.waitForIdle(p.id);
+  }
+  assert.equal(attempts, 3);
+  assert.deepEqual(store.pendingGroups(), []);
+  assert.equal(calls.filter(c => c.mode === 'chat').length, 2);
+  assert.ok(store.events(p.id).some(e => e.type === 'message.failed' && e.ref === 'blocked'));
+  await engine.groupMessage(event('fresh'));
+  await engine.waitForIdle(p.id);
+  assert.equal(attempts, 3);
+});
+
+test('群里提问在先，负责人稍后点打回，原问题仍是讨论', async t => {
+  const { p, engine, event, calls, feishu, projects } = await fixture(t);
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  const patch = feishu.patchCard;
+  feishu.patchCard = async (...args) => {
+    started.resolve();
+    await resume.promise;
+    return patch(...args);
+  };
+  projects.authorize = async () => ({ ok: true });
+  await engine.groupMessage(event('first'));
+  await started.promise;
+  try {
+    await engine.groupMessage({ ...event('second', '普通提问'), role: 'writer' });
+    await engine.action({ ...event('gate'), value: {
+      action: 'package_reject', projectId: p.id, stage: p.stage, cardId: p.cardId,
+    } });
+  } finally { resume.resolve(); }
+  const after = await engine.waitForIdle(p.id);
+  assert.equal(after.waitingFeedback, true);
+  assert.equal(after.stage, 'scope');
+  assert.equal(calls.filter(c => c.mode === 'work').length, 0);
+  assert.equal(calls.filter(c => c.mode === 'chat').length, 2);
+});
+
+test('长连接注册层把未入队的异常交还 SDK，重投不会重复记录用户发言', async t => {
+  let handlers, attempts = 0, records = 0;
+  const sdk = {
+    Client: class { async request() { return { bot: { open_id: 'bot' } }; } },
+    EventDispatcher: class { register(h) { handlers = h; return this; } },
+    WSClient: class { async start() {} close() {} },
+  };
+  const bot = createFeishu({
+    sdk, credentials: { writer: {} }, logger: { error() {} },
+    recorder: { async add() { records++; } },
+    onDiscussion: async () => { if (!attempts++) throw Error('写入异常'); },
+  });
+  t.after(() => bot.close());
+  await bot.start();
+  const data = { sender: { sender_type: 'user' }, message: {
+    chat_id: 'oc', chat_type: 'group', message_id: 'om', content: '{"text":"请核对"}',
+  } };
+  const receive = handlers['im.message.receive_v1'];
+  await assert.rejects(receive(data), /写入异常/);
+  await receive(data);
+  assert.equal(records, 1);
+  assert.equal(attempts, 2);
 });

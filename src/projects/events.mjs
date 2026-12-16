@@ -44,9 +44,13 @@ export function createMessageReceiver({ ids, onMessage, onDiscussion, onUnaddres
     const targets = m.chat_type === 'p2p' ? [receivingRole] : orderedRoles.filter(role => m.mentions?.some(x => (x.id?.open_id || x.id) === ids.get(role)));
     if (!recorded.has(m.message_id)) {
       await recorder?.add(m.chat_id, { kind: 'user', role: targets[0] || null, targetRoles: targets, text, actor, identity, authority: person?.authority || 'member', messageId: m.message_id, source: '飞书', ...replyContext, sentAt: m.create_time });
+      recorded.add(m.message_id);
+    }
+    const discussion = m.message_id + ':@discussion';
+    if (!dispatched.has(discussion)) {
       await onDiscussion?.({ chatId: m.chat_id, messageId: m.message_id, actor,
         authority: person?.authority || 'member', source: 'feishu', text });
-      recorded.add(m.message_id);
+      dispatched.add(discussion);
     }
     // A dispatch is complete only after the project has accepted the message.
     const implicit = m.message_id + ':@implicit';

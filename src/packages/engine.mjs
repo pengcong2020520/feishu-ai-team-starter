@@ -1,4 +1,4 @@
-import { createGroupInbox, groupIntake, retryDelivery } from "./group-inbox.mjs";
+import { createGroupInbox, groupIntake } from "./group-inbox.mjs";
 import { gateReceipt } from "../review-receipt.mjs";
 import { createArchives, finalArtifactIds } from "./archive.mjs";
 import { inspectDelivery } from "./delivery-quality.mjs";
@@ -183,11 +183,19 @@ export function createPackageEngine({
       const legacy = Object.entries(p.groupMessages || {});
       if (!legacy.length) continue;
       const pending = legacy.filter(([, row]) => ["queued", "routed"].includes(row.status));
-      const rows = pending.length ? await recorder?.list(p.chatId) : [];
+      const rows = pending.length
+        ? (await recorder?.scan?.(p.chatId))?.rows ?? await recorder?.list(p.chatId)
+        : [];
       for (const [key, row] of pending) {
         const [messageId, target] = key.split(":");
         const original = rows?.find(r => r.kind === "user" && r.messageId === messageId && r.identity);
-        if (!original) continue;
+        if (!original) {
+          stateStore.appendEvent(p.id, {
+            type: "message.failed", key: "missing:" + key, ref: messageId,
+            data: { reason: "旧版回执缺少可核对的原始消息或身份" },
+          });
+          continue;
+        }
         const explicit = target === "coordinator" ? null : target;
         const item = groupIntake({ ...original, chatId: p.chatId, chatType: "group" }, explicit);
         if (row.role && p.roles.some(r => r.id === row.role))
@@ -1339,7 +1347,7 @@ export function createPackageEngine({
       action,
       source: event.source,
     });
-    if (authorization && !authorization.ok) throw Error(authorization.reason);
+    if (authorization && !authorization.ok) throw Object.assign(Error(authorization.reason), { denied: true });
     event.authority = authorization?.authority || "member";
     return authorization;
   }
@@ -1421,7 +1429,22 @@ export function createPackageEngine({
     return { decision, reference: reference?.text };
   }
 
-  const inbox = createGroupInbox(stateStore, processGroup);
+  const inbox = createGroupInbox(stateStore, processGroup, async (id, item, error) => {
+    const p = find(id);
+    const reason = error.denied ? "权限未通过" : item.delivery ? "回复未送达" : "消息处理未完成";
+    stateStore.appendEvent(id, {
+      type: "message.failed", key: "delivery:" + item.uuid, ref: item.event.messageId,
+      data: { reason, attempts: (item.retries || 0) + 1 },
+    });
+    if (!p || p.chatId !== item.event.chatId) return;
+    const text = error.denied ? "这次操作没有获得授权，请联系项目负责人。" :
+      reason + "，原话已保留。请检查机器人连接后重新发送。";
+    await record(p, { kind: "text", actor: "协调者", text }).catch(() => {});
+    if (!p.chatId.startsWith("web:") && feishu) {
+      const role = item.delivery?.role || item.explicit || item.decision?.role || p.roles[0].id;
+      await feishu.sendText(p.chatId, text, botFor(p, role), { record: false }).catch(() => {});
+    }
+  });
   async function processGroup(projectId, job) {
     const { item, resumed, save: checkpoint } = job;
     const { event, explicit } = item;
@@ -1450,10 +1473,12 @@ export function createPackageEngine({
     }
     // A restart may race with approval, sync or project creation. Do not replay actions.
     const command = ["停下", "停止", "重试", "同步文档"].includes(event.text.trim());
-    if (item.action || (resumed && command)) {
-      return notice("服务中断过，请核对当前进度。如仍需执行上次操作，请重新发送指令。");
-    }
     await conversations.get(projectId)?.catch(() => {});
+    p = find(projectId);
+    if (item.action || (command && (resumed || item.stageStamp !== contextStamp(p) ||
+        item.cardId !== p.cardId))) {
+      return notice("服务已重启或项目状态已变化，请核对当前进度。如仍需执行上次操作，请重新发送指令。");
+    }
     if (command) {
       checkpoint({ action: true });
       return api.message({ ...event, role: explicit || coordinator }, job);
@@ -1473,7 +1498,7 @@ export function createPackageEngine({
     p = find(projectId);
     const decision = item.decision;
     if (decision.kind === "ignore" && !explicit) return;
-    if (!resumed && ["supplement", "change"].includes(decision.kind) &&
+    if (!resumed && item.stageStamp === contextStamp(p) && ["supplement", "change"].includes(decision.kind) &&
         (await offerContext(p, pack, event, decision, job))) return;
     await api.message({
       ...event, role: decision.role, implicit: !explicit,
@@ -1495,10 +1520,12 @@ export function createPackageEngine({
     const bot = botFor(p, role);
     if (!bot) throw Error("回复角色尚未绑定机器人");
     if (remoteReplyId) {
-      await retryDelivery(() => feishu.patchCard(remoteReplyId, card, bot, p.chatId));
+      await feishu.patchCard(remoteReplyId, card, bot, p.chatId);
       return remoteReplyId;
     }
-    return retryDelivery(() => feishu.sendCard(p.chatId, card, bot, { uuid }));
+    const sent = await feishu.sendCard(p.chatId, card, bot, { uuid });
+    if (!sent) throw Error("飞书未返回回复卡标识");
+    return sent;
   }
 
   const api = {
@@ -2148,6 +2175,8 @@ export function createPackageEngine({
       }
       const replay = job?.resumed;
       const sameStage = !job || job.item.stageStamp === contextStamp(p);
+      if (job?.item.action && (!sameStage || job.item.cardId !== p.cardId))
+        throw Error("原操作对应的阶段已变化");
       if (event.text.trim() === "重试") {
         if (p.error) return api.action({ ...event, value: value(p, "retry") });
         if (p.lastChatFailure?.role === role && p.lastChatFailure.text)
@@ -2163,7 +2192,8 @@ export function createPackageEngine({
       }
       if (["停下", "停止"].includes(event.text.trim()))
         return api.action({ ...event, value: value(p, "stop") });
-      if (!replay && sameStage && p.waitingFeedback && role === n.role) {
+      const sameFeedback = !job || (job.item.waitingFeedback && job.item.cardId === p.cardId);
+      if (!replay && sameStage && sameFeedback && p.waitingFeedback && role === n.role) {
         job?.save({ action: true });
         return api.action({
           ...event,
@@ -2235,8 +2265,7 @@ export function createPackageEngine({
                 p.chatId,
               );
             else
-              remoteReplyId = await retryDelivery(() =>
-                feishu.sendCard(p.chatId, card, botFor(p, role), { uuid: replyId }));
+              remoteReplyId = await feishu.sendCard(p.chatId, card, botFor(p, role), { uuid: replyId });
             if (!remoteReplyId) throw Error("飞书未返回回复卡标识");
           } else
             await record(p, {
@@ -2420,9 +2449,10 @@ export function createPackageEngine({
         !event.messageId
       )
         return { ignored: true };
-      await allowed(p, event, "discuss");
       const person = await projects?.directory?.find(event.identity);
       if (!person?.active) return { ignored: true };
+      try { await allowed(p, event, "discuss"); }
+      catch (error) { if (error.denied) return { ignored: true }; throw error; }
       return exclusive(`intake:${p.id}`, async () => {
         const explicit =
           p.roles.find((r) => r.id === event.role)?.id ||
@@ -2440,16 +2470,17 @@ export function createPackageEngine({
           if (p.conversationFocus) delete p.conversationFocus[person.id];
           await save(p.id);
           return { conversationClosed: true };
-        } else if (explicit) {
-          if (p.mutedConversations) delete p.mutedConversations[person.id];
-        } else if (
-          p.mutedConversations?.[person.id] ||
-          isAcknowledgement(event.text)
+        } else if (!explicit &&
+          (p.mutedConversations?.[person.id] || isAcknowledgement(event.text))
         )
           return { ignored: true };
         const notify = !inbox.running.has(p.id) && !p.chatId.startsWith("web:");
-        const item = groupIntake(event, explicit, contextStamp(p));
+        const item = groupIntake(event, explicit, contextStamp(p), p);
         if (!inbox.add(p.id, intakeId, item)) return { ignored: true, duplicate: true };
+        if (explicit && p.mutedConversations?.[person.id]) {
+          delete p.mutedConversations[person.id];
+          await save(p.id);
+        }
         if (notify) {
           const pack = await packFor(p);
           // A failed receipt must not block a durable intake.

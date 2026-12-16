@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { setTimeout as sleep } from 'node:timers/promises';
 
 // Keep only the original inbound fields, never a cached authorization or action.
-export function groupIntake(event, explicit, stageStamp) {
+export function groupIntake(event, explicit, stageStamp, project = {}) {
   const {
     chatId, chatType, messageId, text, actor, identity, mentionCount, attachments,
     replyToMessageId, threadRootMessageId,
@@ -12,25 +11,33 @@ export function groupIntake(event, explicit, stageStamp) {
       chatId, chatType, messageId, text, actor, identity, mentionCount, attachments,
       replyToMessageId, threadRootMessageId, source: 'feishu', senderType: 'user',
     },
-    stageStamp, explicit, uuid: randomUUID(),
+    stageStamp, explicit, uuid: randomUUID(), cardId: project.cardId,
+    waitingFeedback: !!project.waitingFeedback,
   };
 }
 
-// A single in-process consumer per project, with SQLite as the source of truth.
-// A failed transport cannot force the model to regenerate an existing reply.
-export function createGroupInbox(store, processItem) {
-  const running = new Map(), fresh = new Set();
+// A single consumer per project, with SQLite as the source of truth.
+// A delayed retry never holds the queue or a model slot.
+export function createGroupInbox(store, processItem, onFailure) {
+  const running = new Map(), fresh = new Set(), timers = new Map();
+  const backoff = [2000, 30000];
 
   function start(projectId) {
     if (running.has(projectId)) return;
+    clearTimeout(timers.get(projectId));
+    timers.delete(projectId);
     const run = async () => {
-      let after = 0;
+      let after = 0, wake = Infinity;
       try {
         for (;;) {
           const row = store.nextGroup(projectId, after);
           if (!row) return;
           const { seq, item } = row;
           after = seq;
+          if (item.retryAt > Date.now()) {
+            wake = Math.min(wake, item.retryAt);
+            continue;
+          }
           const resumed = !fresh.delete(item.uuid);
           const save = patch => {
             Object.assign(item, patch);
@@ -38,14 +45,23 @@ export function createGroupInbox(store, processItem) {
           };
           try {
             await processItem(projectId, { item, resumed, save });
-            store.updateGroup(projectId, seq, null);
           } catch (error) {
-            // Keep the durable row for reconnect or the next incoming message.
-            console.error('群消息尚未送达，将接续处理', projectId, seq, error.code || error.name);
+            const retries = item.retries || 0;
+            if (retries < backoff.length && !error.denied) {
+              save({ retries: retries + 1, retryAt: Date.now() + backoff[retries] });
+              wake = Math.min(wake, item.retryAt);
+              continue;
+            }
+            await onFailure(projectId, item, error);
           }
+          store.updateGroup(projectId, seq, null);
         }
       } finally {
         running.delete(projectId);
+        if (wake < Infinity) {
+          const timer = setTimeout(() => start(projectId), Math.max(0, wake - Date.now()));
+          timers.set(projectId, timer.unref());
+        }
       }
     };
     const task = Promise.resolve().then(run);
@@ -63,12 +79,4 @@ export function createGroupInbox(store, processItem) {
       return added;
     },
   };
-}
-
-export async function retryDelivery(send) {
-  for (const delay of [250, 1000]) {
-    try { return await send(); }
-    catch { await sleep(delay); }
-  }
-  return send();
 }
