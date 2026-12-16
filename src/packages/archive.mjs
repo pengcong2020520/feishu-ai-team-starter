@@ -5,11 +5,30 @@ import { atomicJson } from './store.mjs';
 import { readArtifact, roleDefinition } from './runtime.mjs';
 
 // 最终成果从工作流的最终确认关口反查；不把最后生成的归档记录冒充成果。
-export function finalArtifactIds(pack) {
-  const gates = pack.workflow.nodes.filter(n => n.type === 'gate' && n.approval === 'accept');
-  const web = pack.workflow.nodes.filter(n=>n.validator === 'web-site').flatMap(n=>n.outputs || []).filter(id=>pack.manifest.artifacts.find(a=>a.id===id)?.format==='html');
-  if(web.length)return [...new Set(web)];
-  return [...new Set(pack.workflow.nodes.filter(n => gates.some(g => n.next === g.id)).flatMap(n => n.type === 'plan' ? n.tasks.find(t => t.id === n.final)?.outputs || [] : n.outputs || []))];
+export function finalArtifactIds(pack, history = []) {
+  const { nodes } = pack.workflow;
+  const web = nodes.filter(n => n.validator === 'web-site').flatMap(n => n.outputs || [])
+    .filter(id => pack.manifest.artifacts.find(a => a.id === id)?.format === 'html');
+  if (web.length) return [...new Set(web)];
+
+  const gates = new Set(nodes.filter(n => n.type === 'gate' && n.approval === 'accept').map(n => n.id));
+  const sources = new Map();
+  for (const node of nodes) {
+    if (node.type !== 'task' && node.type !== 'plan') continue;
+    if (!gates.has(node.next) && !Object.values(node.route?.cases || {}).some(id => gates.has(id))) continue;
+    const task = node.type === 'plan' ? node.tasks.find(t => t.id === node.final) : node;
+    if (task) sources.set(node.id, { node, task });
+  }
+  // 新项目只采信最近一次交付的实际去向和文件，不把其他分支、同一计划的中间稿列为成品。
+  const receipt = history.findLast(h => h.task && sources.get(h.node)?.task.id === h.task);
+  if (receipt) {
+    const { node, task } = sources.get(receipt.node);
+    if (!gates.has(receipt.next ?? node.next)) return [];
+    return [...new Set([...task.outputs, ...(receipt.outputs || [])])];
+  }
+  if (history.some(h => h.node && h.task)) return [];
+  // 读取团队包或无任务回执的旧档案时，只推断固定产物。
+  return [...new Set([...sources.values()].flatMap(({ node, task }) => gates.has(node.next) ? task.outputs || [] : []))];
 }
 const digest = data => createHash('sha256').update(JSON.stringify({ formatVersion: 2, data })).digest('hex');
 export function archiveEvidence(p, rows, artifacts) {
@@ -53,7 +72,7 @@ export function createArchives({root, agent, recorder}) {
   const load = async id => { try { return JSON.parse(await readFile(file(id),'utf8')); } catch(e) { if(e.code !== 'ENOENT') throw e; return {}; } };
   async function evidence(p,pack) {
     const artifacts=[];
-    for(const id of finalArtifactIds(pack)) { try { const a=await readArtifact(pack,path.join(root,'workspace',p.id),id); artifacts.push({id,path:a.path,name:a.name,text:a.text,format:a.format}); } catch(e) { if(e.code!=='ENOENT') throw e; } }
+    for(const id of finalArtifactIds(pack, p.history)) { try { const a=await readArtifact(pack,path.join(root,'workspace',p.id),id); artifacts.push({id,path:a.path,name:a.name,text:a.text,format:a.format}); } catch(e) { if(e.code!=='ENOENT') throw e; } }
     return archiveEvidence(p,p.chatId ? await recorder?.list(p.chatId,{limit:Number.MAX_SAFE_INTEGER}) || [] : [],artifacts);
   }
   return {

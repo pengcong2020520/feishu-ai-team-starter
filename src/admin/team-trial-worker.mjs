@@ -103,17 +103,18 @@ export async function runTeamTrial(root,id,{agent=runAgent,timeoutMs=60*60000}={
     // A failed run is useful debugging evidence too: retain every readable artifact.
     if(pack&&p){
       r.artifacts=[];
+      const finals = finalArtifactIds(pack, p.history);
       const artifacts = r.status === 'passed' ? currentArtifacts(pack, p) : pack.manifest.artifacts;
       for (const a of artifacts) {
         try {
           const actual = await readArtifact(pack, path.join(dir,'workspace',p.id), a.id);
-          r.artifacts.push({ id:a.id, name:a.name, path:a.path, format:a.format, bytes:Buffer.byteLength(actual.text), final:finalArtifactIds(pack).includes(a.id) });
+          r.artifacts.push({ id:a.id, name:a.name, path:a.path, format:a.format, bytes:Buffer.byteLength(actual.text), final:finals.includes(a.id) });
         } catch(e) {
           if(e.code !== 'ENOENT') (r.artifactErrors ||= []).push({id:a.id,error:scrub(e.message)});
         }
       }
       const releaseOutputs=r.releasePending?pendingReleaseArtifacts(pack.workflow,p.stage):new Set();
-      const expected=new Set([...finalArtifactIds(pack),...(pack.manifest.examples.find(e=>e.demand===r.demand)?.expectedArtifacts||[])]);
+      const expected=new Set([...finals,...(pack.manifest.examples.find(e=>e.demand===r.demand)?.expectedArtifacts||[])]);
       if(r.releasePending)for(const id of releaseOutputs)expected.delete(id);
       if(r.status==='passed'&&([...(r.artifactErrors||[])].length||[...expected].some(id=>!r.artifacts.some(a=>a.id===id)))){r.status='failed';r.error='试跑交付物缺失或无法读取';}
       if(r.status==='passed'&&!r.calls?.some(c=>c.ok&&['work','plan'].includes(c.mode))){r.status='failed';r.error='试跑没有实际执行角色任务';}
