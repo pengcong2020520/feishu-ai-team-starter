@@ -504,6 +504,7 @@ function validateApproval(card, relative, errors, diagnosis, deltas) {
     return;
   }
   if (diff.min < 0) errors.push(`${label}：可改预算下限不得为负数`);
+  if (after > 0 && diff.min === after) errors.push(`${label}：预算下限须允许审批人调低提议值`);
   if (after < diff.min || after > diff.max) errors.push(`${label}：提议预算超出可改范围`);
   if (Object.hasOwn(diagnosis, 'currentBudgetCny') && before !== diagnosis.currentBudgetCny)
     errors.push(`${label}.before：与诊断 currentBudgetCny 不一致`);
