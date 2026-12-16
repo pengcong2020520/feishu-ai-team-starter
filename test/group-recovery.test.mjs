@@ -35,6 +35,7 @@ async function fixture(t, options = {}) {
   const agent = async a => {
     calls.push(a);
     if (a.mode === 'route') return { ok: true, structured: { role: options.role || 'reviewer', kind: 'reply', reason: '校对' } };
+    if (a.mode === 'chat' && options.respond) return options.respond(a);
     if (a.mode === 'chat') return { ok: true, text: '已核实原始数据', structured: options.chat };
     for (const file of a.definition.skills) a.onProgress({ tool: 'Skill', file, status: 'succeeded' });
     await writeFile(path.join(a.projectDir, 'drafts/brief.md'), '# 项目简报\n内容已完成。');
@@ -328,3 +329,58 @@ test('普通回复补发后若开工卡尚未生成，明确提示重发，不�
   assert.match(texts.at(-1), /开工卡还未发出/);
   assert.deepEqual(store.pendingGroups(), []);
 });
+
+test('查验发起人期间发生换题，已点开的旧开工卡也失效', async t => {
+  const { engine, p, projects, event, lobby, cards } = await completedGroup(t);
+  const old = { ...event('old', '写一篇旧选题'), role: 'bot1' };
+  const lookup = Promise.withResolvers(), proceed = Promise.withResolvers();
+  let created = 0;
+  engine.create = async () => { created++; return { name: '旧选题' }; };
+  await lobby.message(old);
+  const value = cards.at(-1).card.elements.at(-1).actions[0].value;
+  projects.directory.find = async () => {
+    lookup.resolve();
+    await proceed.promise;
+    return { id: 'member', active: true };
+  };
+  const click = lobby.action({ ...old, value });
+  await lookup.promise;
+  await lobby.message({ ...old, text: '写一篇新选题' });
+  assert.equal(await lobby.isCurrent(p.chatId, value.cardId), false);
+  proceed.resolve();
+  await assert.rejects(click, /过期/);
+  assert.equal(created, 0);
+});
+
+for (const laterFailure of [false, true]) {
+  test('补发成功只清理对应的失败记录' + (laterFailure ? '，保留期间发生的新失败' : '，再次重试不重复生成'), async t => {
+    let count = 0;
+    const { p, engine, event, feishu, store } = await fixture(t, {
+      role: 'writer',
+      respond: () => ++count === 2 ? { ok: true, text: '已核实' } : { ok: false, error: '暂不可用' },
+    });
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+    const send = async (id, text) => {
+      await engine.groupMessage({ ...event(id, text), role: 'bot1' });
+      await engine.waitForIdle(p.id);
+    };
+    await send('ask', '原先的问题');
+    assert.equal((await engine.get(p.id)).lastChatFailure.text, '原先的问题');
+    const patch = feishu.patchCard;
+    feishu.patchCard = async () => { throw Error('首次更新失败'); };
+    await send('retry', '重试');
+    feishu.patchCard = patch;
+    assert.ok(store.nextGroup(p.id).item.delivery);
+    if (laterFailure) await send('later', '另一个问题');
+    t.mock.timers.tick(2000);
+    await engine.waitForIdle(p.id);
+    assert.deepEqual(store.pendingGroups(), []);
+    if (laterFailure) {
+      assert.equal((await engine.get(p.id)).lastChatFailure.text, '另一个问题');
+    } else {
+      assert.equal((await engine.get(p.id)).lastChatFailure, undefined);
+      await send('again', '重试');
+      assert.equal(count, 2);
+    }
+  });
+}

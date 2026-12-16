@@ -1,7 +1,7 @@
 import { fakeDelivery } from './helpers/delivery.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, mkdir, writeFile, readFile } from 'node:fs/promises';
+import { cp, mkdtemp, rm, mkdir, writeFile, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createPackageEngine, teamCard } from '../src/packages/engine.mjs';
@@ -190,4 +190,70 @@ test('人工确认前损坏的计划文件不能批准，恢复后可按原计�
   await press(e, pending, 'confirm');
   await e.waitForIdle(p.id);
   assert.equal(calls.filter(call => call === 'work:equity').length, 1);
+}));
+
+test('自动验收期间切换分支，重启重试不能漏审终稿，打回重交后可完成', () => fixture(async root => {
+  const source = path.join(root, 'source');
+  await cp('examples/team-package', source, { recursive: true });
+  const manifest = JSON.parse(await readFile(path.join(source, 'manifest.json')));
+  const workflow = JSON.parse(await readFile(path.join(source, manifest.workflow)));
+  const selector = 'review/decision.json';
+  manifest.artifacts.push({ id: 'decision', name: '校对结论', path: selector, format: 'json' });
+  const task = workflow.nodes.find(n => n.id === 'review');
+  task.outputs = ['decision'];
+  task.route = { artifact: 'decision', field: 'result', cases: { ready: 'accept', revise: 'review' },
+    outputs: { ready: ['reviewer'] } };
+  await writeFile(path.join(source, 'manifest.json'), JSON.stringify(manifest));
+  await writeFile(path.join(source, manifest.workflow), JSON.stringify(workflow));
+  const lock = await installPackage(source, root);
+  const rounds = [];
+  let submissions = 0;
+  const agent = async args => {
+    const put = async (file, text) => {
+      await writeFile(path.join(args.projectDir, file), text);
+      args.definition.branchWrites?.record(file);
+    };
+    if (args.outputSchema?.properties?.artifacts) return fakeDelivery(args);
+    if (args.mode === 'review') {
+      const [{ artifacts }] = JSON.parse(args.prompt.split('文件与任务：')[1].split('。只输出')[0]);
+      const evidence = [];
+      for (const artifact of artifacts) {
+        const file = path.join(args.projectDir, artifact.path);
+        await readFile(file);
+        args.onProgress({ tool: 'Read', file, status: 'succeeded' });
+        evidence.push({ artifact: artifact.id, reason: '已核对本轮简报' });
+      }
+      if (artifacts.some(a => a.id === 'decision')) {
+        rounds.push(artifacts.map(a => a.id));
+        if (rounds.length === 1) await put(selector, '{"result":"revise"}');
+      }
+      return { ok: true, structured: { passed: true, summary: '通过', blockers: [], evidence } };
+    }
+    for (const file of args.definition.skills) args.onProgress({ tool: 'Skill', file, status: 'succeeded' });
+    if (args.role === 'writer') await put('drafts/brief.md', '# 简报\n初稿');
+    else {
+      submissions++;
+      await put(selector, '{"result":"ready"}');
+      await put('review/brief.md', '# 简报\n已完成校对的正文');
+    }
+    return { ok: true, text: '完成', stats: {} };
+  };
+  const make = () => createPackageEngine({ root, recorder: createRecorder(root), agent });
+  let e = make();
+  const { id } = await e.create({ package: lock, text: '写简报', options: { reviewMode: 'auto' } });
+  let p = await e.waitForIdle(id);
+  assert.equal(p.stage, 'accept', p.error);
+  assert.match(p.error, /变化/);
+  e = make();
+  await press(e, p, 'retry');
+  p = await e.waitForIdle(id);
+  assert.equal(p.stage, 'accept', p.error);
+  assert.match(p.error, /分支选择已变化/);
+  await assert.rejects(press(e, p, 'confirm'), /不能执行/);
+  assert.deepEqual(rounds, [['decision', 'reviewer']]);
+  await press(e, p, 'reject', { feedback: '重做校对并提交终稿' });
+  p = await e.waitForIdle(id);
+  assert.equal(p.stage, 'done', p.error);
+  assert.equal(submissions, 2);
+  assert.deepEqual(rounds, [['decision', 'reviewer'], ['decision', 'reviewer']]);
 }));
