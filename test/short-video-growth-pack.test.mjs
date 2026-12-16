@@ -316,6 +316,7 @@ test('放量审批核对诊断的原预算、提案和增量，保留跨店与�
   await assert.rejects(check({ budgetDeltaCny: 400 }), /预算增量/);
   await assert.rejects(check(proposal, { ...diff, after: { dailyBudgetCny: '1000' } }), /有限数字/);
   await assert.rejects(check(proposal, { ...diff, max: 500 }), /范围/);
+  await assert.rejects(check(proposal, { ...diff, min: -10 }), /下限不得为负数/);
   await assert.rejects(check({ multiStore: true }), /预算/);
   const stores = { field: 'stores', before: { stores: 1 }, after: { stores: 3 } };
   assert.equal(await check({ multiStore: true }, stores), 'next');

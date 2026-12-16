@@ -503,6 +503,7 @@ function validateApproval(card, relative, errors, diagnosis, deltas) {
     errors.push(`${label}.${field}：预算前后值必须是非负有限数字`);
     return;
   }
+  if (diff.min < 0) errors.push(`${label}：可改预算下限不得为负数`);
   if (after < diff.min || after > diff.max) errors.push(`${label}：提议预算超出可改范围`);
   if (Object.hasOwn(diagnosis, 'currentBudgetCny') && before !== diagnosis.currentBudgetCny)
     errors.push(`${label}.before：与诊断 currentBudgetCny 不一致`);
