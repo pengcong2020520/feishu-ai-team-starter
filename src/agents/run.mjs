@@ -87,6 +87,8 @@ async function permissionFor(role, projectDir, tool, input, allowed = tools, def
   if (definition) {
     const writing = tool === 'Write' || tool === 'Edit';
     const dirs = writing ? definition.write : definition.read;
+    if (writing && definition.branchWrites && !(await definition.branchWrites.allows(path.relative(project, target))))
+      return denied('当前分支不能写入此文件，请先写本轮分支结果');
     return dirs.some(dir => inside(path.join(project, dir), target)) ? { behavior: 'allow' } : denied(writing ? '不能写未授权的目录' : '不能读未授权的目录，请指定具体工作区目录');
   }
   if ((tool === 'Write' || tool === 'Edit') && !inside(path.join(project, roles[role].writeDir), target)) {
@@ -212,7 +214,11 @@ export function createRunAgent(queryImpl = query) {
             }],
             onFailure: 'block',
           }],
-          ...(definition && !chat ? { PostToolUse: [{ matcher: reviewing ? 'Read' : 'Skill', hooks: [async input => {
+          ...(definition && !chat ? { PostToolUse: [{ matcher: reviewing ? 'Read' : spec.branchWrites ? 'Skill|Write|Edit' : 'Skill', hooks: [async input => {
+            if (spec.branchWrites && ['Write', 'Edit'].includes(input.tool_name) && input.tool_response?.isError !== true && input.tool_response?.is_error !== true) {
+              const target = await realpath(path.resolve(cwd, input.tool_input.file_path));
+              spec.branchWrites.record(path.relative(await realpath(cwd), target));
+            }
             if (input.tool_name === 'Skill' && input.tool_response?.isError !== true && input.tool_response?.is_error !== true) {
               onProgress?.({ tool: 'Skill', file: input.tool_input?.skill, status: 'succeeded' });
             }

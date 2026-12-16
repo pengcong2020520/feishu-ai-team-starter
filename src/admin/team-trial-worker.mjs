@@ -6,7 +6,7 @@ import { createPackageEngine } from '../packages/engine.mjs';
 import { atomicJson, lockedPackage } from '../packages/store.mjs';
 import { runAgent } from '../agents/run.mjs';
 import { createRecorder } from '../workbench/recorder.mjs';
-import { readArtifact } from '../packages/runtime.mjs';
+import { currentArtifacts, readArtifact } from '../packages/runtime.mjs';
 import { finalArtifactIds } from '../packages/archive.mjs';
 import { docker } from '../packages/app-runner.mjs';
 
@@ -103,7 +103,15 @@ export async function runTeamTrial(root,id,{agent=runAgent,timeoutMs=60*60000}={
     // A failed run is useful debugging evidence too: retain every readable artifact.
     if(pack&&p){
       r.artifacts=[];
-      for(const a of pack.manifest.artifacts){try{const actual=await readArtifact(pack,path.join(dir,'workspace',p.id),a.id);r.artifacts.push({id:a.id,name:a.name,path:a.path,format:a.format,bytes:Buffer.byteLength(actual.text),final:finalArtifactIds(pack).includes(a.id)});}catch(e){if(e.code!=='ENOENT')(r.artifactErrors||=[]).push({id:a.id,error:scrub(e.message)});}}
+      const artifacts = r.status === 'passed' ? currentArtifacts(pack, p) : pack.manifest.artifacts;
+      for (const a of artifacts) {
+        try {
+          const actual = await readArtifact(pack, path.join(dir,'workspace',p.id), a.id);
+          r.artifacts.push({ id:a.id, name:a.name, path:a.path, format:a.format, bytes:Buffer.byteLength(actual.text), final:finalArtifactIds(pack).includes(a.id) });
+        } catch(e) {
+          if(e.code !== 'ENOENT') (r.artifactErrors ||= []).push({id:a.id,error:scrub(e.message)});
+        }
+      }
       const releaseOutputs=r.releasePending?pendingReleaseArtifacts(pack.workflow,p.stage):new Set();
       const expected=new Set([...finalArtifactIds(pack),...(pack.manifest.examples.find(e=>e.demand===r.demand)?.expectedArtifacts||[])]);
       if(r.releasePending)for(const id of releaseOutputs)expected.delete(id);

@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { atomicJson } from './store.mjs';
-import { readArtifact } from './runtime.mjs';
+import { currentArtifacts, readArtifact } from './runtime.mjs';
 import { prepareDocumentVisuals } from '../document-visuals.mjs';
 
 const hash = text => createHash('sha256').update(text).digest('hex');
@@ -58,7 +58,8 @@ export function createDocumentSync({ root, feishu, onFeedback = async () => {} }
       if (!enabled(p)) return Promise.resolve({ skipped: true });
       return exclusive(p, async () => {
         const s = await load(p), remote = transport(p, pack);
-        if (publish) for (const a of pack.manifest.artifacts.filter(a => a.format === 'markdown' && (!ids || ids.includes(a.id)))) {
+        if (publish) for (const a of ids ? pack.manifest.artifacts : currentArtifacts(pack, p)) {
+          if (a.format !== 'markdown' || (ids && !ids.includes(a.id))) continue;
           let artifact;
           try { artifact = await readArtifact(pack, path.join(root, 'workspace', p.id), a.id); }
           catch (e) { if (e.code === 'ENOENT') continue; (s.artifacts[a.id] ||= { name: a.name }).error = e.message; continue; }

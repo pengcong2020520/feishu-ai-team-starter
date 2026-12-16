@@ -2,7 +2,7 @@ import { readFile, writeFile, mkdir, lstat, realpath, readdir, rename, rm, mkdte
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
-import { relativePath, validateDefinition } from './schema.mjs';
+import { branchOutputIds, checkBranchApprovals, relativePath, validateDefinition } from './schema.mjs';
 
 const MAX_FILE = 2 * 1024 * 1024, MAX_PACK = 16 * 1024 * 1024;
 const catalogCache = new Map();
@@ -61,7 +61,7 @@ export function validateDocumentProfiles(pack) {
     if (!candidates(artifact).length) throw Error(`Markdown 产物 ${artifact.path} 缺少对应 Skill 写作参考；请调研后加入 references/document-profile.md`);
   }
   const tasks = workflow.nodes.flatMap(node => node.type === 'plan' ? node.tasks : node.type === 'task' ? [node] : []);
-  for (const task of tasks) for (const id of [...task.outputs, ...(task.documentHints?.outputs || [])]) {
+  for (const task of tasks) for (const id of [...task.outputs, ...branchOutputIds(task), ...(task.documentHints?.outputs || [])]) {
     const artifact = manifest.artifacts.find(item => item.id === id);
     if (artifact?.format !== 'markdown') continue;
     const allowed = task.documentHints?.outputs.includes(id) ? task.documentHints.skills : task.skills;
@@ -70,12 +70,21 @@ export function validateDocumentProfiles(pack) {
   }
   return pack;
 }
+// 旧包仍按原锁读取。新分发的 Pi 分支须明确授予生成下一关审批依据的文件权限。
+export function validateDistribution(pack) {
+  for (const node of pack.workflow.nodes) {
+    if (node.execution === 'pi' && node.route && !node.route.outputs)
+      checkBranchApprovals(pack.workflow, node);
+  }
+  return validateDocumentProfiles(pack);
+}
+
 export async function atomicJson(file, value) {
   await mkdir(path.dirname(file), { recursive: true }); const temp = `${file}.${randomUUID()}.tmp`;
   try { await writeFile(temp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 }); await rename(temp, file); } finally { await rm(temp, { force: true }); }
 }
 export async function exportPackage(dir, target) {
-  const p = validateDocumentProfiles(await loadPackage(dir));
+  const p = validateDistribution(await loadPackage(dir));
   const bundle = { format: 'feishu-team-bundle/1', package: { id: p.manifest.id, version: p.manifest.version, hash: p.hash }, files: Object.fromEntries([...p.files].map(([name, data]) => [name, { sha256: p.hashes[name], base64: data.toString('base64') }])) };
   // 不覆盖源包；导出物也不能自行改变随后计算的清单。
   if (inside(path.resolve(dir), path.resolve(target))) throw Error('导出文件请放在团队包目录之外');
@@ -120,7 +129,7 @@ async function downloadGitHub(source, dir) {
 export async function installPackage(source, root = process.cwd()) {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'feishu-team-install-'));
   try {
-    const p = validateDocumentProfiles(/^https:/.test(source) ? await downloadGitHub(source, temp) : (await lstat(source)).isDirectory() ? await loadPackage(source) : await unpack(source, temp));
+    const p = validateDistribution(/^https:/.test(source) ? await downloadGitHub(source, temp) : (await lstat(source)).isDirectory() ? await loadPackage(source) : await unpack(source, temp));
     const destination = path.join(root, 'data/packages', p.manifest.id, p.manifest.version, p.hash);
     await mkdir(path.dirname(destination), { recursive: true });
     // 临时目录原子发布；同一版本不同内容保留不同摘要，已有项目锁定原内容。

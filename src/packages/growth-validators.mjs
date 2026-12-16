@@ -487,7 +487,7 @@ function validateApproval(card, relative, errors) {
 export async function validateGrowthDiagnosis(directory, options = {}) {
   const errors = [];
   const diagnosisPath = listedPath(options.outputPaths, 'diagnosis.json') || 'experiment/diagnosis.json';
-  const approvalPath = listedPath(options.outputPaths, 'approval-card.json') || 'approvals/approval-card.json';
+  const approvalPath = options.approvalPath || listedPath(options.outputPaths, 'approval-card.json') || 'approvals/approval-card.json';
   const diagnosis = await readJson(directory, diagnosisPath, errors);
   const metricsFile = await readMetrics(directory, options.outputPaths, errors);
   if (!diagnosis || !metricsFile) return done(errors);

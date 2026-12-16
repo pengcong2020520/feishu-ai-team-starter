@@ -311,7 +311,8 @@ test('锁定旧包与新增禁语的新包在不同项目中分别执行自己�
   const nextSource = path.join(dir, 'next-source');
   await cp(source, nextSource, { recursive: true });
   const nextManifest = JSON.parse(await readFile(path.join(nextSource, 'manifest.json'), 'utf8'));
-  nextManifest.version = '1.0.2';
+  const previous = nextManifest.version;
+  nextManifest.version = previous.replace(/\d+$/, patch => String(Number(patch) + 1));
   await writeFile(path.join(nextSource, 'manifest.json'), JSON.stringify(nextManifest, null, 2));
   const term = '限时保证年轻';
   const wikiFile = path.join(nextSource, 'knowledge/compliance-rules.md');
@@ -319,8 +320,9 @@ test('锁定旧包与新增禁语的新包在不同项目中分别执行自己�
   await writeFile(wikiFile, wiki.replace('## 肖像授权', `- ${term}\n\n## 肖像授权\n\n普通说明里的 \`到店\` 不是词条。\n- 到店`));
   const newLock = await installPackage(nextSource, dir);
   const newPack = await lockedPackage(dir, newLock);
-  assert.equal(oldPack.manifest.version, '1.0.1');
-  assert.equal(newPack.manifest.version, '1.0.2');
+  assert.equal(oldPack.manifest.version, previous);
+  assert.equal(newPack.manifest.version, nextManifest.version);
+  assert.notEqual(newPack.hash, oldPack.hash);
   const oldProject = path.join(dir, 'projects/old');
   const newProject = path.join(dir, 'projects/new');
   await initializeWorkspace(oldPack, oldProject);

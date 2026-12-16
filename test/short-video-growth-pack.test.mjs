@@ -7,9 +7,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPackageEngine } from '../src/packages/engine.mjs';
 import { validateGrowthDiagnosis } from '../src/packages/growth-validators.mjs';
-import { installPackage, loadPackage, lockedPackage, validateDocumentProfiles, exportPackage } from '../src/packages/store.mjs';
-import { initializeWorkspace, roleDefinition } from '../src/packages/runtime.mjs';
-import { piWorkTools } from '../src/agents/pi-work.mjs';
+import { installPackage, loadPackage, lockedPackage, validateDistribution, exportPackage } from '../src/packages/store.mjs';
+import { initializeWorkspace, roleDefinition, validateOutputs, branchWrites, producedArtifactIds, currentArtifacts } from '../src/packages/runtime.mjs';
+import { validateDefinition } from '../src/packages/schema.mjs';
+import { piWorkTools, runPiWork } from '../src/agents/pi-work.mjs';
 import { createRecorder } from '../src/workbench/recorder.mjs';
 import { startPreview } from '../src/preview.mjs';
 import { fakeDelivery } from './helpers/delivery.mjs';
@@ -80,21 +81,40 @@ function scriptedAgent({ calls }) {
       }
       return { ok: true, structured: { passed: true, summary: '已逐件核对交付', blockers: [], evidence: artifacts.map(a => ({ artifact: a.id, reason: '实际读取并核对当前文件' })) }, stats };
     }
+    if (args.execution === 'pi') {
+      return runPiWork({
+        ...args,
+        env: { MODEL_PI_BASE_URL: 'https://example.test/v1', MODEL_PI_API_KEY: 'test', MODEL_NAME: 'quick' },
+        makeAgent: ({ tools }) => ({
+          state: { messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: '已交付' }] }] },
+          prompt: async () => {
+            const invoke = async (tool, data) => JSON.parse((await tools.find(t => t.name === tool).execute(tool, data)).content[0].text);
+            for (const skill of args.taskSkills) await invoke('load_skill', { skill });
+            await work(args, async file => JSON.parse((await invoke('read_project', { file })).text),
+              (file, value) => invoke('write_project', { file, content: typeof value === 'string' ? value : JSON.stringify(value) }));
+          },
+        }),
+      });
+    }
     for (const skill of args.taskSkills || []) args.onProgress?.({ tool: 'Skill', file: `team:${skill}`, status: 'succeeded' });
+    await work(args, file => get(args.projectDir, file), (file, data) => put(args.projectDir, file, data));
+    return { ok: true, text: '已写入本步交付', stats };
+  };
+
+  async function work(args, read, write) {
     const outputs = args.taskOutputs || [];
-    const dir = args.projectDir;
     if (outputs.includes('blueprint/blueprint.json')) {
-      const samples = await get(dir, 'inputs/benchmark-samples.json');
+      const samples = await read('inputs/benchmark-samples.json');
       assert.equal(samples.samples.length, 4);
-      await put(dir, 'blueprint/blueprint.json', {
+      await write('blueprint/blueprint.json', {
         blueprintId: 'demo-four-shot', track: samples.track, status: 'draft',
         hookPatterns: ['问题开场', '反差开场', '邻里场景'],
         slots: [1, 2, 3, 4].map(slotIndex => ({ slotIndex, durationSec: slotIndex === 3 ? 4 : 3, shotType: ['中景', '近景', '半身', '中景'][slotIndex - 1], instruction: `镜头${slotIndex}对准人物与门店证据，拍清可复核的实际动作。` })),
       });
-      await put(dir, 'blueprint/shot-checklist.md', '# 湖滨门店四镜拍摄清单\n\n' + [1, 2, 3, 4].map(n => `## 镜头 ${n}\n- 拍清第${n}镜的人物主体、现场动作与可见证据。\n- 检查第${n}镜的光线和人物授权记录。`).join('\n\n'));
+      await write('blueprint/shot-checklist.md', '# 湖滨门店四镜拍摄清单\n\n' + [1, 2, 3, 4].map(n => `## 镜头 ${n}\n- 拍清第${n}镜的人物主体、现场动作与可见证据。\n- 检查第${n}镜的光线和人物授权记录。`).join('\n\n'));
       calls.push({ stage: 'blueprint-extract', execution: args.execution });
     } else if (outputs.includes('qc/qc-report.json')) {
-      const raw = await get(dir, 'inputs/raw-clip.json');
+      const raw = await read('inputs/raw-clip.json');
       const defect = raw.slots[3].lighting === 'backlit' || raw.slots[3].sharpness === 'blurred';
       const slots = raw.slots.map(slot => ({
         slotIndex: slot.slotIndex, slotType: slot.shotType,
@@ -107,19 +127,19 @@ function scriptedAgent({ calls }) {
         status: defect ? 'partial-reject' : 'pass', slots,
         ...(defect ? { rejectedSlots: [4], passedSlots: [1, 2, 3], reshootInstruction: '只重拍第4镜，避免逆光并拍清价牌。' } : {}),
       };
-      await put(dir, 'qc/qc-report.json', report);
+      await write('qc/qc-report.json', report);
       calls.push({ stage: 'clip-qc', execution: args.execution, report });
     } else if (outputs.includes('creative/variants.json')) {
       variantRound++;
       const blocked = variantRound === 1;
       const variants = variantsFor(blocked);
       const data = { status: blocked ? 'blocked' : 'ready', variants, ...(blocked ? { blockedReasons: ['钩子命中禁语「绝对免费」'] } : {}) };
-      await put(dir, 'creative/variants.json', data);
+      await write('creative/variants.json', data);
       const displayVariants = blocked ? variants.map(v => ({ ...v, hookText: v.hookText.replace('绝对免费', '待修订') })) : variants;
-      await put(dir, 'creative/variants-preview.html', renderPreview(displayVariants, data.status));
+      await write('creative/variants-preview.html', renderPreview(displayVariants, data.status));
       calls.push({ stage: 'variants-render', execution: args.execution, status: data.status, data });
     } else if (outputs.includes('experiment/diagnosis.json')) {
-      const metrics = await get(dir, 'inputs/metrics-24h.json');
+      const metrics = await read('inputs/metrics-24h.json');
       assert.equal(metrics.selectedScenario, 'potential-winner');
       const data = {
         variantId: 'variant-a', action: 'scale-l3', riskLevel: 'L3',
@@ -127,8 +147,8 @@ function scriptedAgent({ calls }) {
         variants: metrics.variants,
         evidence: '24 小时 3 秒留存、完播和线索成本均达到本团队演示放量线。',
       };
-      await put(dir, 'experiment/diagnosis.json', data);
-      await put(dir, 'approvals/approval-card.json', {
+      await write('experiment/diagnosis.json', data);
+      await write('approvals/approval-card.json', {
         title: '湖滨单店 24 小时放量审批', riskLevel: 'L3',
         triggerEvidence: 'variant-a 的 3 秒留存 0.53、完播 0.31、线索成本 30 元；当前 100 元，提案 1000 元。',
         impactScope: '杭州湖滨单店的演示预算，不触发真实投放。',
@@ -143,16 +163,15 @@ function scriptedAgent({ calls }) {
       });
       calls.push({ stage: 'growth-diagnose', execution: args.execution, data });
     } else if (outputs.includes('experiment/growth-report.md')) {
-      const metrics = await get(dir, 'inputs/metrics-24h.json');
-      const decision = await get(dir, 'context/last-approval-decision.json');
-      const diagnosis = await get(dir, 'experiment/diagnosis.json');
+      const metrics = await read('inputs/metrics-24h.json');
+      const decision = await read('context/last-approval-decision.json');
+      const diagnosis = await read('experiment/diagnosis.json');
       assert.equal(decision.after.dailyBudgetCny, 500);
       const lines = metrics.variants.map(row => `| ${row.variantId} | ${row.retention3s} | ${row.completionRate} | ${row.cpl} | ${row.spend} | ${row.leads} |`).join('\n');
-      await put(dir, 'experiment/growth-report.md', `# 湖滨门店短视频增长复盘\n\n本报告使用内置模拟 24 小时剧本，不是实际投放记录。variant-a 达到潜力爆款演示阈值；原方案建议从 100 元提高到 1000 元，负责人改参为 500 元后进入下一轮试点。\n\n## 数据口径与原始证据\n\n时间窗为 24 小时。3 秒留存与完播为比例，线索成本与花费单位为元；以下五项均逐数来自 inputs/metrics-24h.json，未补造展示量、成交额或广告账单。\n\n| 变体 | 3 秒留存 | 完播 | 线索成本 | 花费 | 线索 |\n| --- | ---: | ---: | ---: | ---: | ---: |\n${lines}\n\n## 归因与反证\n\n裁决动作为 ${diagnosis.action}，风险级别 ${diagnosis.riskLevel}。variant-a 留存 ${metrics.variants[0].retention3s}、完播 ${metrics.variants[0].completionRate}、线索成本 ${metrics.variants[0].cpl}、线索 ${metrics.variants[0].leads}，符合矩阵第 4 档；其他变体没有相同证据，不应一起放量。当前数字只有单个演示窗口，下一轮仍需核查真实授权、线索质量和平台后台口径。\n\n## 审批与生效参数\n\n试点基线为 ${decision.before.dailyBudgetCny} 元，原提案为 ${diagnosis.proposedBudgetCny} 元，实际改参后为 ${decision.after.dailyBudgetCny} 元；改参理由是“${decision.reason}”。这是一项模拟项目审批决定，不代表广告平台已经扣费或执行。\n\n## 下一轮动作与止损\n\n按 500 元上限观察同口径的 3 秒留存、完播、线索成本和线索数。若实际花费达到 100 元仍无线索，暂停新增预算；若授权或价格条件变化，停止发布并复核素材。回滚时停止新增预算，恢复 100 元测试基线并保留本次原始记录。\n`);
+      await write('experiment/growth-report.md', `# 湖滨门店短视频增长复盘\n\n本报告使用内置模拟 24 小时剧本，不是实际投放记录。variant-a 达到潜力爆款演示阈值；原方案建议从 100 元提高到 1000 元，负责人改参为 500 元后进入下一轮试点。\n\n## 数据口径与原始证据\n\n时间窗为 24 小时。3 秒留存与完播为比例，线索成本与花费单位为元；以下五项均逐数来自 inputs/metrics-24h.json，未补造展示量、成交额或广告账单。\n\n| 变体 | 3 秒留存 | 完播 | 线索成本 | 花费 | 线索 |\n| --- | ---: | ---: | ---: | ---: | ---: |\n${lines}\n\n## 归因与反证\n\n裁决动作为 ${diagnosis.action}，风险级别 ${diagnosis.riskLevel}。variant-a 留存 ${metrics.variants[0].retention3s}、完播 ${metrics.variants[0].completionRate}、线索成本 ${metrics.variants[0].cpl}、线索 ${metrics.variants[0].leads}，符合矩阵第 4 档；其他变体没有相同证据，不应一起放量。当前数字只有单个演示窗口，下一轮仍需核查真实授权、线索质量和平台后台口径。\n\n## 审批与生效参数\n\n试点基线为 ${decision.before.dailyBudgetCny} 元，原提案为 ${diagnosis.proposedBudgetCny} 元，实际改参后为 ${decision.after.dailyBudgetCny} 元；改参理由是“${decision.reason}”。这是一项模拟项目审批决定，不代表广告平台已经扣费或执行。\n\n## 下一轮动作与止损\n\n按 500 元上限观察同口径的 3 秒留存、完播、线索成本和线索数。若实际花费达到 100 元仍无线索，暂停新增预算；若授权或价格条件变化，停止发布并复核素材。回滚时停止新增预算，恢复 100 元测试基线并保留本次原始记录。\n`);
       calls.push({ stage: 'growth-summary', execution: args.execution });
     } else throw Error(`unexpected scripted outputs: ${outputs.join(', ')}`);
-    return { ok: true, text: '已写入本步交付', stats };
-  };
+  }
 }
 
 function fakeFeishu() {
@@ -195,7 +214,8 @@ const press = (engine, project, action, formValue = {}) => engine.action({
 });
 
 test('short-video-growth package validates and reproduces through programmatic and CLI export', async () => fixture(async root => {
-  const pack = validateDocumentProfiles(await loadPackage(packageDir));
+  const pack = validateDistribution(await loadPackage(packageDir));
+  assert.equal(pack.manifest.version, '1.1.0');
   assert.equal(pack.manifest.roles.length, 3);
   assert.equal(pack.manifest.skills.length, 5);
   assert.equal(pack.workflow.nodes.length, 10);
@@ -211,6 +231,65 @@ test('short-video-growth package validates and reproduces through programmatic a
     assert.equal(result.ok, true);
     assert.equal(result.hash, pack.hash);
   }
+}));
+
+test('条件产物按枚举值、角色目录、Pi 文本类型和审批关口校验，旧包可读', async () => {
+  const { manifest, workflow } = await loadPackage(packageDir);
+  const route = workflow.nodes.find(n => n.id === 'growth-diagnose').route;
+  const check = () => validateDefinition(manifest, workflow);
+  for (const [outputs, error] of [
+    [{ unknown: ['approval-card'] }, /未知分支/],
+    [{ 'scale-l3': ['missing'] }, /不在角色写入范围/],
+    [{ 'scale-l3': ['qc-report'] }, /不在角色写入范围/],
+    [{ 'scale-l3': ['diagnosis'] }, /路径重复/],
+    [{ 'scale-l3': ['growth-report'] }, /缺少审批产物/],
+  ]) {
+    route.outputs = outputs;
+    assert.throws(check, error);
+  }
+  route.outputs = { 'scale-l3': ['approval-card'], 'stop-loss': ['preview'] };
+  manifest.artifacts.push({ id: 'preview', name: '预览', path: 'experiment/preview.html', format: 'html' });
+  assert.throws(check, /Pi 文本任务/);
+  delete route.outputs;
+  assert.doesNotThrow(check);
+  assert.throws(() => validateDistribution(check()), /缺少审批产物/);
+});
+
+test('Pi 写入跟随本轮 JSON 分支，重试不能复用旧审批单', async () => fixture(async root => {
+  const pack = await loadPackage(packageDir);
+  const task = pack.workflow.nodes.find(n => n.id === 'growth-diagnose');
+  const projectDir = path.join(root, 'workspace/growth-conditions');
+  await initializeWorkspace(pack, projectDir);
+  const definition = await roleDefinition(pack, task.role, root);
+  const selector = 'experiment/diagnosis.json', card = 'approvals/approval-card.json';
+  const tools = await piWorkTools({ root, projectDir, definition, allowedSkills: task.skills, allowedFiles: [selector, card] });
+  const write = (file, value) => tools.find(t => t.name === 'write_project').execute('write', { file, content: JSON.stringify(value) });
+  definition.branchWrites = branchWrites(pack, task, projectDir);
+  await assert.rejects(write(card, {}), /当前分支/);
+  await write(selector, { action: 'scale-l3' });
+  await assert.rejects(write('experiment/other.json', {}), /未声明/);
+  await write(card, { riskLevel: 'L3' });
+  await definition.branchWrites.verify();
+  await assert.rejects(validateOutputs(pack, task, projectDir), /过短/);
+  assert.deepEqual(await producedArtifactIds(pack, task, projectDir), ['diagnosis', 'approval-card']);
+  definition.branchWrites = branchWrites(pack, task, projectDir);
+  await assert.rejects(write(card, {}), /当前分支/);
+  await write(selector, { action: 'scale-l3' });
+  await assert.rejects(definition.branchWrites.verify(), /未实际写入.*approval-card/);
+  const { scenarios } = await get(projectDir, 'inputs/metrics-24h.json');
+  const loss = scenarios.find(item => item.id === 'loss-stop');
+  await put(projectDir, 'inputs/metrics-24h.json', { variants: loss.variants });
+  await write(selector, { variantId: loss.focusVariantId, action: 'stop-loss', variants: loss.variants, riskLevel: 'L2' });
+  await assert.rejects(write(card, {}), /当前分支/);
+  await assert.rejects(tools.find(t => t.name === 'edit_project').execute('edit', { file: card, oldText: 'L3', newText: 'L2' }), /当前分支/);
+  await definition.branchWrites.verify();
+  const prior = { ...task, outputs: ['diagnosis', 'approval-card'] };
+  assert.deepEqual(await producedArtifactIds(pack, prior, projectDir), ['diagnosis']);
+  const history = [{ node: task.id, outputs: prior.outputs }, { node: task.id, outputs: ['diagnosis'] }];
+  assert.equal(currentArtifacts(pack, { history }).some(a => a.id === 'approval-card'), false);
+  await validateOutputs(pack, prior, projectDir);
+  await write(selector, { action: 'unknown' });
+  await assert.rejects(definition.branchWrites.verify(), /不在工作流声明中/);
 }));
 
 test('归因角色在真实装配后只写授权目录，并按任务加载诊断和复盘规则', async () => fixture(async root => {
@@ -267,6 +346,8 @@ test('offline fake Feishu workflow preserves slots, blocks forbidden copy, previ
   await press(engine, project, 'confirm');
   project = await engine.waitForIdle(created.id);
   assert.equal(project.stage, 'approve-scale-l3');
+  assert.deepEqual(project.history.at(-1).outputs, ['diagnosis', 'approval-card']);
+  assert.deepEqual(project.lastReviewTasks[0].outputs, ['diagnosis', 'approval-card']);
   const passed = await get(workspace, 'qc/qc-report.json');
   assert.equal(passed.status, 'pass');
   assert.deepEqual(passed.slots.slice(0, 3), rejected.slots.slice(0, 3));

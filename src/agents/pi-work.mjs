@@ -13,6 +13,7 @@ const response = value => ({ content: [{ type: 'text', text: JSON.stringify(valu
 
 async function writable(base, definition, relative) {
   if (typeof relative !== 'string' || !relative || path.isAbsolute(relative) || relative.split(/[\\/]/).some(p => !p || p === '.' || p === '..')) throw Error('写入路径无效');
+  if (definition.branchWrites && !(await definition.branchWrites.allows(relative))) throw Error('当前分支不能写入此文件，请先写本轮分支结果');
   const root = await realpath(base);
   const target = path.join(root, relative);
   if (!inside(root, target) || !definition.write.some(dir => inside(path.resolve(root, dir), target))) throw Error('该角色不能写入此路径');
@@ -78,6 +79,7 @@ export async function piWorkTools({ root, projectDir, definition, allowedSkills,
       if (!allowedFiles.includes(file)) throw Error('本任务未声明此交付文件');
       const target = await writable(projectDir, definition, file);
       await atomicText(target, content);
+      definition.branchWrites?.record(file);
       onProgress?.({ tool: 'Write', file, status: 'succeeded' });
       return { file, bytes: Buffer.byteLength(content) };
     }),
@@ -94,6 +96,7 @@ export async function piWorkTools({ root, projectDir, definition, allowedSkills,
       const content = old.replace(oldText, newText);
       if (content.length > 2_000_000) throw Error('修改后文件过大');
       await atomicText(target, content);
+      definition.branchWrites?.record(file);
       onProgress?.({ tool: 'Edit', file, status: 'succeeded' });
       return { file, bytes: Buffer.byteLength(content) };
     }),
