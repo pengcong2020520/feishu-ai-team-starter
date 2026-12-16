@@ -5,6 +5,7 @@ import os from "node:os";
 import { installPackage, digest } from "./store.mjs";
 
 export const NEWTYPE_REVISION = "e22b7771549572439a092295bb370075ded261a3";
+const PACKAGE_VERSION = "1.0.3";
 const LICENSE_REVISION = "740531627623b72a230ce2d533c31d11f6b1521b";
 const base = `https://raw.githubusercontent.com/newtype-01/newtype-codex/${NEWTYPE_REVISION}/plugins/newtype-codex/`;
 const roles = [
@@ -99,7 +100,7 @@ export async function installNewtype(root = process.cwd(), fetchImpl = fetch) {
       await write(`agents/${id}.md`, instructions + adaptation + evidence);
       await write(
         `skills/${sid}/SKILL.md`,
-        `---\nname: ${sid}\ndescription: ${description}\n---\n\n本技能改编自 Newtype，原始许可 SUL-1.0，参见包内 THIRD_PARTY_NOTICES.md。\n\n${instructions}${adaptation}${evidence}\n以本次任务列出的文件为交付契约。写 Markdown 时使用本轮已提供的[本角色文档写作参考](references/document-profile.md)；若本轮未提供，再读取该资源。按实际交付类型组织，引用资料时给出来源、日期和不确定性。\n`,
+        `---\nname: ${sid}\ndescription: ${description}\n---\n\n本技能改编自 Newtype，原始许可 SUL-1.0，参见包内 THIRD_PARTY_NOTICES.md。角色方法与飞书适配已在本角色提示词中。\n\n以本次任务列出的文件为交付契约。写 Markdown 时使用本轮已提供的[本角色文档写作参考](references/document-profile.md)；若本轮未提供，再读取该资源。按实际交付类型组织，引用资料时给出来源、日期和不确定性。\n`,
       );
       definitions.push({
         id,
@@ -123,7 +124,7 @@ export async function installNewtype(root = process.cwd(), fetchImpl = fetch) {
       });
       skills.push({
         id: sid,
-        version: "1.0.2",
+        version: PACKAGE_VERSION,
         path: `skills/${sid}/SKILL.md`,
         description,
         inputs: ["用户简报", "当前项目已有资料"],
@@ -285,7 +286,7 @@ export async function installNewtype(root = process.cwd(), fetchImpl = fetch) {
       runtime: "feishu-team/1",
       id: "newtype-editorial",
       name: "文枢 · Newtype 内容团队",
-      version: "1.0.2",
+      version: PACKAGE_VERSION,
       description:
         "Newtype 八角色的飞书适配；按目标选择研究、提取、写作、编辑、核查和归档。",
       author: "newtype-01; Feishu adapter contributors",

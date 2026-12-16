@@ -11,6 +11,7 @@ import { createPackageEngine, isFinalDocument } from '../src/packages/engine.mjs
 import { createRecorder } from '../src/workbench/recorder.mjs';
 import { createProjectManager } from '../src/projects/manager.mjs';
 import { createRunAgent } from '../src/agents/run.mjs';
+import { piWorkTools } from '../src/agents/pi-work.mjs';
 import { roleDefinition } from '../src/packages/runtime.mjs';
 import { installNewtype } from '../src/packages/newtype.mjs';
 import { saveResearchEvidence, readResearchEvidence } from '../src/packages/evidence.mjs';
@@ -421,9 +422,31 @@ test('SDK 团队角色读写、Skill、网络能力与结构化输出按声明�
 test('Newtype 安装适配器保留八角色、上游声明与最小编辑路由，未运行宿主安装器', () => fixture(async root => {
   const fetchImpl=async url=>({ok:true,text:async()=>url.endsWith('plugin.json')?JSON.stringify({license:'SUL-1.0',version:'0.2.2'}):url.endsWith('.toml')?'developer_instructions = """Read the assigned source, then perform your role."""':'upstream source'});
   const lock=await installNewtype(root,fetchImpl),p=await lockedPackage(root,lock);assert.equal(p.manifest.roles.length,8);assert.equal(p.manifest.license,'SUL-1.0');
-  assert.equal(p.manifest.version,'1.0.2');
+  assert.equal(p.manifest.version,'1.0.3');
   assertTaskDocumentProfiles(p);
-  for(const role of p.manifest.roles)assert.ok(p.manifest.skills.find(skill=>skill.id===role.id+'-method').resources.some(file=>p.files.has(file)),role.id);
+  for(const role of p.manifest.roles){
+    const skill=p.manifest.skills.find(skill=>skill.id===role.id+'-method');
+    assert.ok(skill.resources.some(file=>p.files.has(file)),role.id);
+    const definition=await roleDefinition(p,role.id,root);
+    const loaded=p.files.get(skill.path).toString();
+    const marker='Read the assigned source, then perform your role.';
+    assert.match(definition.promptText, /Read the assigned source, then perform your role\./,`${role.id} 默认提示缺上游方法`);
+    assert.match(definition.promptText, /## 飞书适配（本平台修改）/,`${role.id} 默认提示缺平台适配`);
+    assert.match(definition.promptText, /来源审计：/,`${role.id} 默认提示缺来源证据要求`);
+    assert.match(definition.promptText, /确认审计：/,`${role.id} 默认提示缺审批证据要求`);
+    assert.deepEqual(definition.skills,[`team:${skill.id}`]);
+    assert.ok(!loaded.includes(marker) && !loaded.includes('来源审计：'),`${role.id} 的 Skill 重复了默认方法`);
+    assert.match(loaded,/references\/document-profile\.md/,`${role.id} 的 Skill 丢失写作参考`);
+  }
+  const projectDir=path.join(root,'workspace/newtype-probe');await mkdir(projectDir,{recursive:true});
+  const writer=await roleDefinition(p,'writer',root),events=[];
+  const tools=await piWorkTools({root,projectDir,definition:writer,allowedSkills:['writer-method'],allowedFiles:[],onProgress:event=>events.push(event)});
+  const result=await tools.find(tool=>tool.name==='load_skill').execute('load-writer',{skill:'writer-method'});
+  const loaded=JSON.parse(result.content[0].text);
+  assert.equal(loaded.skill,'writer-method');
+  assert.match(loaded.content,/以本次任务列出的文件为交付契约/);
+  assert.ok(loaded.resources.some(file=>file.endsWith('writer-method/references/document-profile.md')));
+  assert.deepEqual(events,[{tool:'Skill',file:'team:writer-method',status:'succeeded'}]);
   const plan=p.workflow.nodes[0];assert.deepEqual(validatePlan(plan,{rationale:'只改已有稿',tasks:[{id:'edit',after:[]},{id:'synthesis',after:['edit']}]},p.manifest).tasks.map(t=>t.id),['edit','synthesis']);
   assert.ok(p.files.has('upstream/chief.toml'));assert.match(p.files.get('THIRD_PARTY_NOTICES.md').toString(),/未提供 LICENSE/);
 }));

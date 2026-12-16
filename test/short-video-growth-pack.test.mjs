@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { createPackageEngine } from '../src/packages/engine.mjs';
 import { validateGrowthDiagnosis } from '../src/packages/growth-validators.mjs';
 import { installPackage, loadPackage, lockedPackage, validateDocumentProfiles, exportPackage } from '../src/packages/store.mjs';
+import { initializeWorkspace, roleDefinition } from '../src/packages/runtime.mjs';
+import { piWorkTools } from '../src/agents/pi-work.mjs';
 import { createRecorder } from '../src/workbench/recorder.mjs';
 import { startPreview } from '../src/preview.mjs';
 import { fakeDelivery } from './helpers/delivery.mjs';
@@ -209,6 +211,30 @@ test('short-video-growth package validates and reproduces through programmatic a
     assert.equal(result.ok, true);
     assert.equal(result.hash, pack.hash);
   }
+}));
+
+test('归因角色在真实装配后只写授权目录，并按任务加载诊断和复盘规则', async () => fixture(async root => {
+  const lock = await installPackage(packageDir, root);
+  const pack = await lockedPackage(root, lock);
+  const projectDir = path.join(root, 'workspace/growth-role');
+  await initializeWorkspace(pack, projectDir);
+  const definition = await roleDefinition(pack, 'growth', root);
+  assert.deepEqual(definition.write, ['experiment', 'approvals']);
+  const events = [];
+  const tools = await piWorkTools({ root, projectDir, definition,
+    allowedSkills: ['growth-diagnose', 'growth-summary'],
+    allowedFiles: ['inputs/metrics-24h.json', 'experiment/diagnosis.json'],
+    onProgress: event => events.push(event) });
+  const loadSkill = tools.find(item => item.name === 'load_skill');
+  const diagnose = JSON.parse((await loadSkill.execute('diagnose', { skill: 'growth-diagnose' })).content[0].text);
+  const summary = JSON.parse((await loadSkill.execute('summary', { skill: 'growth-summary' })).content[0].text);
+  assert.match(diagnose.content, /retention3s.*completionRate.*cpl.*spend.*leads/s);
+  assert.match(diagnose.content, /L2.*scale-l3.*L3/s);
+  assert.match(summary.content, /last-approval-decision\.json/);
+  assert.match(summary.content, /原提案与最终生效数值/);
+  assert.deepEqual(events.filter(item => item.tool === 'Skill').map(item => item.file), ['team:growth-diagnose', 'team:growth-summary']);
+  const write = tools.find(item => item.name === 'write_project');
+  await assert.rejects(() => write.execute('forbidden-write', { file: 'inputs/metrics-24h.json', content: '{}' }), /不能写入/);
 }));
 
 test('offline fake Feishu workflow preserves slots, blocks forbidden copy, previews HTML and records L3 modification', async () => fixture(async root => {

@@ -69,6 +69,8 @@ task 可声明 `route: {artifact, field, cases: {ready: "下一节点", revise: 
 
 拾光包的 L0–L3 业务边界见[团队增长手册](../../team-packages/short-video-growth/knowledge/growth-playbook.md)：L0 只读，L1 是内部确认，L2 处理单店内容调整与止损建议，超过 100 元的加预算或跨店放量进入 L3。`growth-diagnose` 从原始指标逐数核对，触发 L3 才生成审批 JSON；`approve-scale-l3` 使用 `release: true`、12 小时有效期和人工改参。审批结果写入项目 `context/approvals.json`，改参决定另写 `context/last-approval-decision.json`，并回流到根目录 `data/eval-feedback.jsonl`。这份回流是标准化审批记录，可供后续评测使用，不表示 `eval-trace` 已自动读取。
 
+`growth-variants` 校验时只读取锁定团队包中 id 为 `compliance-rules` 且状态为 `confirmed` 的 Wiki 页「违禁词词典」小节列表词条（词条可用反引号包裹），并保留平台内置的拦截下限；`proposed`、`superseded` 及缺省状态的包页不提供硬拦截词，仍可供角色按需查阅状态。说明中的行内代码、代码块及其他章节的列表不算禁语。项目工作区的 `knowledge/compliance-rules.md` 保留自定义词表格式：无禁类标题时读取列表，有包含「禁」、`forbidden` 或「不合规」的标题时读取对应小节列表，也接受反引号词条。JSON 词表仍按 `forbidden`、`forbiddenTerms` 或 `terms` 读取。新增包禁语发布新版后按项目锁定版本生效。
+
 prompt 可使用 `{{demand}}`、`{{feedback}}`、`{{round}}`。task 的输出按清单检查文件、长度、JSON 字段；网页包额外复用已有网页交付校验器。内置 validator 为 files、web-clarify、web-prd、web-design、web-site、web-walkthrough、app-verification、app-deployment、growth-blueprint、growth-qc、growth-variants、growth-diagnosis。应用校验器只认平台 Docker 运行 SQLite 迁移和 Node 测试的回执；部署节点需要直属的 `release=true` 关口。第三方不可注入任意可执行校验代码。
 
 plan 的任务目录也是 task 定义，增加 id/name/after。目录中的 after 表示“如果对方被选中，本任务必须等待对方”；required 指定不可省略任务；final 必须等待全部选中任务。验证未知任务、环、缺失依赖与必做任务后才执行。没有依赖的任务可并行，但不能共用角色会话或重叠写目录，整套服务仍共享 AGENT_CONCURRENCY。
