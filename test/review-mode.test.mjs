@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createPackageEngine, teamCard } from '../src/packages/engine.mjs';
 import { installPackage, lockedPackage } from '../src/packages/store.mjs';
+import { producedArtifactIds } from '../src/packages/runtime.mjs';
 import { createRecorder } from '../src/workbench/recorder.mjs';
 import { projectLabel, projectCardTitle } from '../src/project-labels.mjs';
 const fixture = async fn => {const root = await mkdtemp(path.join(os.tmpdir(),'team-review-'));try {await fn(root);}finally {await rm(root,{recursive:true,force:true});}};
@@ -68,4 +69,90 @@ test('并行任务部分失败后，成功产物也必须审核，不能在重�
 }));
 test('模型声称通过但没有读取文件，必须停下',()=>fixture(async root=>{
  const {p}=await prepare(root,'auto',()=>true,{skipReads:true});assert.match(p.error,/未实际读取/);assert.ok(!p.approvals?.length);
+}));
+
+test('筑页自动审核区分提问与首版 PRD，逐件核对读取、依据和内容版本', () => fixture(async root => {
+  const lock = await installPackage('team-packages/web-studio', root);
+  const outputIds = ['prd', 'outline', 'checklist'];
+  let work = 0, reviews = 0;
+  const agent = async args => {
+    if (args.mode === 'review') {
+      reviews++;
+      const [{ artifacts }] = JSON.parse(args.prompt.split('文件与任务：')[1].split('。只输出')[0]);
+      const evidence = [];
+      for (const artifact of artifacts) {
+        const file = path.join(args.projectDir, artifact.path);
+        if (reviews !== 1 && !(reviews === 2 && artifact.id === 'outline')) {
+          await readFile(file, 'utf8');
+          args.onProgress({ tool: 'Read', file, status: 'succeeded' });
+        }
+        if (reviews === 3 && artifact.id === 'checklist') continue;
+        evidence.push({ artifact: artifact.id, reason: '已核对报名流程' });
+        if (reviews === 4 && artifact.id === 'prd') {
+          await writeFile(file, (await readFile(file, 'utf8')) + '\n报名需提交姓名。');
+        }
+      }
+      return { ok: true, structured: { passed: true, summary: '通过', blockers: [], evidence } };
+    }
+    if (args.role === 'designer') return { ok: false, error: '设计已开始，结束测试' };
+    work++;
+    const put = (name, data) => writeFile(path.join(args.projectDir, 'docs', name),
+      typeof data === 'string' ? data : JSON.stringify(data));
+    for (const file of args.definition.skills) args.onProgress({ tool: 'Skill', file, status: 'succeeded' });
+    if (work === 1) {
+      await put('questions.json', { round: 1, why: '确定报名方式', questions: [
+        { id: 'q1', question: '需要姓名吗', matters: '字段', options: ['是', '否'], recommended: 0, reason: '报名' },
+      ] });
+    } else {
+      await put('prd.md', ['# 报名页', '## 产品概述', '## 目标用户与场景', '## 用户故事',
+        '假如打开页面，当提交报名，那么看到成功。', '## 页面与状态', 'default', '## 边界情况',
+        '## 功能需求', 'FR-001 报名', '## 成功标准', 'SC-001 成功', '## 假设', '## 本期不做'].join('\n'));
+      await put('outline.json', { title: '报名页', blocks: [{ name: '首页', content: '报名' }],
+        states: [{ id: 'default', name: '默认', desc: '填写' }] });
+      await put('checklist.md', Array.from({ length: 14 }, (_, i) =>
+        '- [x] CHK' + String(i + 1).padStart(3, '0')).join('\n'));
+    }
+    return { ok: true, text: '已提交', stats: {} };
+  };
+  const make = () => createPackageEngine({ root, recorder: createRecorder(root), agent });
+  let engine = make();
+  const created = await engine.create({ package: lock, text: '制作报名页', options: { reviewMode: 'auto' } });
+  let project = await engine.waitForIdle(created.id);
+  assert.equal(project.stage, 'questions');
+  assert.equal(reviews, 0);
+  assert.deepEqual(project.history.at(-1).outputs, ['questions']);
+  await press(engine, project, 'answer', { formValue: { q1: '0' } });
+  project = await engine.waitForIdle(created.id);
+  assert.deepEqual(project.history.at(-1).outputs, outputIds);
+  assert.deepEqual(project.lastReviewTasks[0].outputs, outputIds);
+  for (const expected of [/未实际读取/, /未实际读取/, /完整依据/, /审核期间交付发生变化/]) {
+    assert.equal(project.stage, 'confirm-prd');
+    assert.match(project.error, expected);
+    assert.deepEqual(project.pendingReview.tasks[0].outputs, outputIds);
+    assert.ok(!project.approvals.some(a => a.stage === 'confirm-prd'));
+    engine = make();
+    await press(engine, project, 'retry');
+    project = await engine.waitForIdle(created.id);
+  }
+  assert.equal(project.stage, 'designing');
+  assert.equal(project.approvals.at(-1).source, 'auto-review');
+  assert.deepEqual(project.reviews.at(-1).evidence.map(e => e.artifact), outputIds);
+  assert.equal(work, 2);
+  assert.equal(reviews, 5);
+}));
+
+test('条件文档按声明和实际文件选择，历史网页包按路径解析自定义 ID', () => fixture(async root => {
+  const pack = { manifest: { artifacts: [
+    { id: 'spec', path: 'docs/prd.md' },
+    { id: 'states', path: 'docs/outline.json' },
+    { id: 'checks', path: 'docs/checklist.md' },
+    { id: 'ask', path: 'docs/questions.json' },
+  ] } };
+  const hints = { outputs: ['states'], documentHints: { outputs: ['spec', 'checks'] } };
+  await mkdir(path.join(root, 'docs'));
+  await writeFile(path.join(root, 'docs/prd.md'), '# 项目说明');
+  assert.deepEqual(await producedArtifactIds(pack, hints, root), ['states', 'spec']);
+  const legacy = { validator: 'web-clarify', outputs: [] };
+  assert.deepEqual(await producedArtifactIds(pack, legacy, root, 'questions'), ['ask']);
+  assert.deepEqual(await producedArtifactIds(pack, legacy, root), ['spec', 'states', 'checks']);
 }));
