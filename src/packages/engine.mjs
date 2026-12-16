@@ -388,11 +388,25 @@ export function createPackageEngine({
       ? { ...task, outputs: [...new Set([...task.outputs, ...done.outputs])] }
       : task;
   }
+  async function checkedDelivery(pack, p, task) {
+    if (!task.route) return task;
+    const choice = await resolveOutputRoute(pack, task, dir(p));
+    const receipt = p.history.findLast(h => h.node === task.id && h.task === task.id);
+    // 旧回执没有分支字段，沿用选择文件。新回执在任务推进和审核重试时都要匹配。
+    if (receipt?.branch !== undefined && receipt.branch !== choice.branch) {
+      if (p.stage === task.id) {
+        p.taskCompleted = false;
+        throw Error("交付后的分支选择已变化，请重试当前任务并重新提交产物");
+      }
+      throw Error("交付后的分支选择已变化，请恢复原分支后重审或打回重做");
+    }
+    return { ...task, ...choice, route: undefined };
+  }
   // 旧项目的待审记录可能只有节点声明，缺少本轮实交文件。
   function reviewTasks(pack, p, tasks) {
     return Promise.all(tasks.map(async task => ({
       ...task,
-      outputs: await producedArtifactIds(pack, task, dir(p)),
+      outputs: await producedArtifactIds(pack, await checkedDelivery(pack, p, task), dir(p)),
     })));
   }
   async function reviewStamp(p, pack, tasks) {
@@ -425,6 +439,9 @@ export function createPackageEngine({
   }
   async function checkpoint(p, pack, key, tasks, label) {
     if (!p.reviewMode || p.reviewMode === "workflow") return true;
+    // 若进关口后首次读选择文件就失败，也要保留打回入口。
+    if (p.reviewMode === "auto" && tasks.some(task => task.route))
+      p.pendingReview ??= { key, tasks: copy(tasks), label };
     tasks = await reviewTasks(pack, p, tasks);
     const stamp = await reviewStamp(p, pack, tasks);
     if (
@@ -1279,16 +1296,7 @@ export function createPackageEngine({
           await save(p.id);
         }
         if (p.stopRequested) throw Error("已按要求停下");
-        let selected = node;
-        if (node.route) {
-          const choice = await resolveOutputRoute(pack, node, dir(p));
-          const receipt = p.history.findLast(h => h.node === node.id && h.task === node.id);
-          if (receipt?.branch !== undefined && receipt.branch !== choice.branch) {
-            p.taskCompleted = false;
-            throw Error("交付后的分支选择已变化，请重试当前任务并重新提交产物");
-          }
-          selected = { ...node, ...choice, route: undefined };
-        }
+        const selected = await checkedDelivery(pack, p, node);
         const outcome =
           node.type === "task"
             ? await validateOutputs(pack, selected, dir(p), p.visits[p.stage])
@@ -1894,15 +1902,18 @@ export function createPackageEngine({
           if (action === "reject" && n.type === "gate" && !n.reject)
             throw Error("这个关口不支持打回，请重试审核或结束项目");
           const pending = p.pendingReview;
-          const tasks = await reviewTasks(pack, p, pending.tasks);
-          const stamp = await reviewStamp(p, pack, tasks);
-          if (pending.stamp !== stamp) {
-            pending.tasks = tasks;
-            pending.stamp = stamp;
-            p.cardId = randomUUID();
-            await save(p.id);
-            await issue(p, pack);
-            throw Error("交付已变化，请重新阅读最新内容再审核");
+          // 打回不批准任何产物，即使选择文件已变或缺失，也应允许原任务重做。
+          if (action === "confirm") {
+            const tasks = await reviewTasks(pack, p, pending.tasks);
+            const stamp = await reviewStamp(p, pack, tasks);
+            if (pending.stamp !== stamp) {
+              pending.tasks = tasks;
+              pending.stamp = stamp;
+              p.cardId = randomUUID();
+              await save(p.id);
+              await issue(p, pack);
+              throw Error("交付已变化，请重新阅读最新内容再审核");
+            }
           }
           if (action === "reject" && !event.feedback?.trim()) {
             p.waitingFeedback = true;
